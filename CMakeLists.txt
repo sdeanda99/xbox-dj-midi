@@ -17,6 +17,7 @@ pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 
 add_executable(xbox-dj-midi
   src/main.cpp
+  src/self_test.cpp
   src/mapper.cpp
   src/midi_out.cpp
   src/usb_probe.cpp

@@ -1,11 +1,13 @@
-# xbox-dj-midi
+# xbox-dj-midi — Spatial Console v2
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
-reads the gamepad via SDL3, translates every button/stick/trigger into standard
-MIDI (Notes + Control Changes) on an ALSA Sequencer port named **Xbox DJ MIDI**,
-and a Mixxx controller preset maps those messages to deck controls.
+reads the gamepad via SDL3 and translates it into a **5×9 spatial DJ console
+grid**: a cursor-addressed layout of 45 controls (19 latched knobs + 26
+momentary buttons) emitted as standard MIDI (Notes + Control Changes) on an
+ALSA Sequencer port named **Xbox DJ MIDI**, which the Mixxx preset maps to
+deck controls.
 
 ```
 Xbox controller ──USB──> 1a34:f517 dongle ──> SDL3 gamepad
@@ -43,51 +45,58 @@ In Mixxx, **one time only**: *Preferences → Controllers →* select **Load
 Mapping** → **Xbox DJ MIDI** → **then** check **Enabled**. Until the mapping is
 loaded, checking Enabled does nothing.
 
-## Controls cheat sheet
+## The 5×9 Spatial Console grid
 
-Holding **LB (Left Bumper)** is the *shift* layer: face buttons and the Y-sticks
-switch from Deck 1 (MIDI ch 1) to Deck 2 (MIDI ch 2).
+The cursor starts on **Crossfader** (bottom center). Every cell is either a
+**[KNOB]** (latched relative CC, 0..127) or a **[BTN]** (momentary NoteOn /
+NoteOff). The layout is strictly mirror-symmetric: Deck 1 on the left, Deck 2
+on the right, master/FX/library down the center column.
 
-### Face buttons (momentary)
+```
+col 0        col 1        col 2         col 3        col 4
+┌────────────┬────────────┬─────────────┬────────────┬────────────┐
+│ Load D1  B │ Gain D1  K │ Main Gain K │ Gain D2  K │ Load D2  B │
+│ Speed D1 K │ High EQ  K │ Head Gain K │ High EQ  K │ Speed D2 K │
+│ Sync D1  B │ Mid EQ D1 K │ FX1 Mix  K │ Mid EQ D2 K │ Sync D2  B │
+│ Hotcue 1 B │ Low EQ D1 K │ FX1 D1   B │ Low EQ D2 K │ Hotcue 1 B │
+│ Hotcue 2 B │ Filter D1 K │ FX1 D2   B │ Filter D2 K │ Hotcue 2 B │
+│ Hotcue 3 B │ Volume D1 K │ Lib Up   B │ Volume D2 K │ Hotcue 3 B │
+│ Hotcue 4 B │ PFL D1    B │ Lib Down B │ PFL D2    B │ Hotcue 4 B │
+│ Cue D1    B │ Loop4 D1  B │ Master Bal K │ Loop4 D2 B │ Cue D2    B │
+│ Play D1   B │ Rate0 D1  B │ Crossfader K │ Rate0 D2 B │ Play D2   B │
+└────────────┴────────────┴─────────────┴────────────┴────────────┘
+   K = knob (Right Stick)     B = button (A)
+```
 
-| Button | No LB (Deck 1) | LB held (Deck 2) | MIDI |
-|--------|----------------|------------------|------|
-| A      | Play / Pause   | Play / Pause     | Note 36 |
-| B      | Cue (hold)     | Cue (hold)       | Note 37 |
-| X      | Sync           | Sync             | Note 38 |
-| Y      | Hotcue 1       | Hotcue 1         | Note 39 |
-| RB     | Beatloop 4     | Beatloop 4       | Note 40 |
-| START  | PFL (preview)  | PFL (preview)    | Note 42 |
-| BACK   | FX unit 1 toggle | FX unit 1 toggle | Note 43 |
+MIDI channels: Deck 1 = ch 1 (notes 0x24–0x2F, CCs 0x01–0x05/0x07/0x0A),
+Deck 2 = ch 2 (same numbers), Master/FX/Library = ch 3 (notes 0x2C–0x2D,
+CCs 0x01–0x04/0x08).
 
-### Fixed controls (not shifted)
+### Ergonomics contract
 
-| Input | Action | MIDI |
-|-------|--------|------|
-| L3 (left stick click)  | Reset Deck 1 filter + low EQ to center | Note 41 ch 1, CC 11/12 = 64 |
-| R3 (right stick click) | Reset Deck 2 filter + low EQ to center | Note 41 ch 2, CC 11/12 = 64 |
-| DPAD ↑ / ↓ | Library browse up / down | Notes 44 / 45 ch 1 |
-| DPAD ← / → | Load track into Deck 1 / Deck 2 | Notes 46 / 47 ch 1 |
+| Input | Action |
+|-------|--------|
+| **B held + Left Stick** | Spatial navigation: move 1 cell immediately on fresh press or direction change, then continuously (260 ms initial delay, 130 ms repeat). Clamped at grid edges. |
+| **Left Stick alone** | Nothing — navigation is gated by holding B. |
+| **Right Stick** | Master knob turner for the focused [KNOB] only. Vertical knobs: stick **up = increase**. Horizontal knobs (Master Bal, Crossfader): stick **right = increase** (falls back to vertical inside the deadzone). Never moves the cursor. |
+| **A** | Activate the focused [BTN]: NoteOn while held, NoteOff on release — even if the cursor moved mid-press, the NoteOff still targets the original cell. |
+| **R3** (right stick click) | Reset the focused [KNOB] to its per-control default (64; Volume 100; FX1 Mix 0) and force-emit its CC. |
+| **LB / RB** | Polar-opposite mirror jump, same row: LB sends col 4→0, 3→1, 2→1; RB sends col 0→4, 1→3, 2→3. E.g. **Play D2 + LB → Play D1**, **Filter D1 + RB → Filter D2**. |
+| **LT / RT triggers** | Always-on dedicated crossfader (ch 3 CC 8), sharing the exact same latched state as grid cell Crossfader — usable from anywhere on the grid. |
 
-### Sticks & triggers
-
-| Input | No LB | LB held | MIDI |
-|-------|-------|---------|------|
-| LT / RT | Crossfader (latched, center 64) | Deck 1 / Deck 2 volume (latched, init 100) | CC 8 ch 1 / CC 7 ch 1,2 |
-| LEFTY / RIGHTY | Deck 1 / Deck 2 filter sweep (latched, center 64) | Deck 1 / Deck 2 low EQ (latched, center 64) | CC 11 / CC 12 ch 1,2 |
-| LEFTX / RIGHTX | Deck 1 / Deck 2 pitch (spring-back to center) | — | CC 10 ch 1,2 |
-
-All analog values are sent only when the integer 0..127 changes. Latched
-controls hold their position when you release the stick/trigger; pitch snaps
-back to center (64) when the stick is released.
+Knob values **latch**: leaving a cell preserves its value, and analog CCs are
+emitted only when the integer 0..127 changes.
 
 ## Tuning (`~/.config/xbox-dj-midi/config.json`)
 
 ```json
 {
-  "deadzone": 0.12,        // stick center gate (0..1); ignore smaller deflections
-  "curve": 1.6,            // response exponent >1 = finer near center
-  "relative_step": 0.025   // fraction of full range moved per poll frame at full deflection
+  "deadzone": 0.12,             // stick center gate (0..1)
+  "curve": 1.6,                 // response exponent >1 = finer near center
+  "relative_step": 0.025,       // fraction of full range per frame at full deflection
+  "nav_threshold": 0.50,        // left-stick deflection needed to navigate (B held)
+  "nav_initial_delay_ms": 260,  // pause before continuous nav stepping starts
+  "nav_repeat_ms": 130          // nav step interval once repeating
 }
 ```
 
@@ -98,8 +107,8 @@ after editing.
 
 ```bash
 xbox-dj-midi --check-device   # one-shot report: gamepad, dongle, idle mode, ALSA ports
-xbox-dj-midi --self-test      # deterministic end-to-end test through real ALSA
-xbox-dj-midi                  # live dashboard (bars, shift layer, last 10 MIDI events)
+xbox-dj-midi --self-test      # deterministic end-to-end test: every rule + all 45 cells
+xbox-dj-midi                  # live 2D grid dashboard (focus, gate badge, bars, last events)
 xbox-dj-midi --verbose        # plain-text MIDI stream instead of the dashboard
 ```
 
@@ -112,12 +121,14 @@ by `install-system.sh` makes the device accessible without root.
 
 | Path | Purpose |
 |------|---------|
-| `src/mapper.*` | Pure-C++ input → MIDI translation (unit-tested) |
+| `src/mapper.*` | Pure-C++ 5×9 grid → MIDI translation (unit-tested) |
 | `src/midi_out.*` | ALSA Sequencer client/port "Xbox DJ MIDI" |
 | `src/usb_probe.*` | Device/dongle diagnostics |
-| `src/main.cpp` | Dashboard, `--check-device`, `--self-test`, `--verbose` |
-| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (29 bindings) |
+| `src/self_test.cpp` | 27-check spatial self-test on the real ALSA port |
+| `src/main.cpp` | 2D grid dashboard, `--check-device`, `--verbose` |
+| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (45 bindings) |
 | `mixxx/Xbox_DJ_MIDI.midi.js` | Mixxx controller script |
-| `config/config.json` | Default tuning |
+| `config/config.json` | Default tuning incl. nav timing |
 | `scripts/xbox-dj-start` | Run bridge + Mixxx with clean shutdown |
 | `scripts/install-system.sh` | One-time Mixxx + udev install (sudo) |
+| `scripts/verify_e2e.py` | Full closed-loop verification (ctest + ALSA capture + mapping test) |

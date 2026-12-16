@@ -1,4 +1,7 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
+// Spatial Console v2: 5x9 grid, B-gated left-stick navigation, right-stick
+// knob turning, A activates focused button, R3 resets focused knob,
+// LB/RB polar-mirror jumps, LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
 
@@ -34,18 +37,36 @@ struct GamepadInput {
     float lt = 0.0f, rt = 0.0f;
 };
 
+// One cell of the Spatial DJ Console Grid.
+struct GridCell {
+    bool knob = false;      // true = [KNOB] (CC), false = [BTN] (NoteOn/Off)
+    int channel = 0;        // 0-based MIDI channel
+    int cc = 0;             // KNOB: CC number
+    int note = 0;           // BTN: note number
+    int def = 0;            // KNOB: latched default (R3 reset target)
+    bool horizontal = false;// KNOB: +rightx axis (else -righty, stick up = increase)
+    const char* label = "";
+};
+
+constexpr int kGridRows = 9;
+constexpr int kGridCols = 5;
+
+// The 45-cell grid, indexed [row][col]; row 0 = top, row 8 = bottom.
+// Cursor starts at (col 2, row 8) = Crossfader. Left/right are mirror-symmetric.
+extern const GridCell kGrid[kGridRows][kGridCols];
+
 struct MapperConfig {
     double deadzone = 0.12;
     double curve = 1.6;
     double relative_step = 0.025;
-    int crossfader_initial = 64;
-    std::array<int, 2> volume_initial = {100, 100}; // deck 1, deck 2 (CC 7)
-    std::array<int, 2> filter_initial = {64, 64};   // CC 11
-    std::array<int, 2> low_eq_initial = {64, 64};   // CC 12
+    double nav_threshold = 0.50;      // left-stick deflection that starts navigation
+    int nav_initial_delay_ms = 260;   // pause after the first navigation step
+    int nav_repeat_ms = 130;          // continuous step interval once repeating
 };
 
-// Loads the JSON config subset {deadzone, curve, relative_step} from `path`.
-// Missing file, malformed JSON, or out-of-range values fall back to defaults.
+// Loads the JSON config subset {deadzone, curve, relative_step, nav_threshold,
+// nav_initial_delay_ms, nav_repeat_ms} from `path`. Missing file, malformed
+// JSON, or out-of-range values fall back to defaults.
 MapperConfig load_config(const std::string& path);
 
 class Mapper {
@@ -53,57 +74,56 @@ public:
     explicit Mapper(MapperConfig cfg = {});
 
     // Processes one poll frame; returns the MIDI events to send, in order.
-    std::vector<MidiEvent> update(const GamepadInput& in);
+    // dt_ms is real elapsed frame time (used for nav repeat + knob rate).
+    std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20);
 
-    // Live state for the dashboard.
-    int crossfader() const { return static_cast<int>(std::lround(crossfader_)); }
-    int volume(int deck) const;  // deck: 0 = Deck 1, 1 = Deck 2
-    int filter(int deck) const;
-    int low_eq(int deck) const;
-    int pitch(int deck) const;
-    bool shift_active() const { return shift_; }
+    // Spatial state (HUD + self-test).
+    int cursor_col() const { return col_; }
+    int cursor_row() const { return row_; }
+    const GridCell& focused() const { return kGrid[row_][col_]; }
+    bool nav_navigating() const { return nav_active_; } // B held + stick deflected
+    bool button_active() const { return active_ch_ >= 0; } // A held on a [BTN]
+    int active_ch() const { return active_ch_; }   // channel of A-held button, -1 none
+    int active_note() const { return active_note_; } // note of A-held button
+    // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob cell.
+    int knob_value(int ch, int cc) const;
     const MapperConfig& config() const { return cfg_; }
 
-    void reset(); // re-latch everything to initial values
-
-    // Button note numbers (public so the self-test can assert without magic numbers).
-    static constexpr int kNoteA = 36, kNoteB = 37, kNoteX = 38, kNoteY = 39,
-                         kNoteRb = 40, kNoteL3R3 = 41, kNoteStart = 42,
-                         kNoteBack = 43, kNoteDpadUp = 44, kNoteDpadDown = 45,
-                         kNoteDpadLeft = 46, kNoteDpadRight = 47;
-    // CC numbers.
-    static constexpr int kCcVolume = 7, kCcCrossfader = 8, kCcPitch = 10,
-                         kCcFilter = 11, kCcLowEq = 12;
+    void reset(); // re-latch every knob to its grid default
 
 private:
-    enum BtnIdx {
-        BtnA, BtnB, BtnX, BtnY, BtnRb, BtnLb, BtnStart, BtnBack,
-        BtnL3, BtnR3, BtnDUp, BtnDDown, BtnDLeft, BtnDRight, BtnCount
+    struct KnobState {
+        double value = 0.0; // float accumulator (0..127)
+        int sent = 0;       // last emitted integer
     };
 
     double shape_stick(double v) const;   // v in [-1, 1] -> [-1, 1]
     double shape_trigger(double t) const; // t in [0, 1]  -> [0, 1]
     void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent);
-    void reset_deck(int deck, std::vector<MidiEvent>& out); // L3/R3 reset to 64
+    void move_nav(int axis, int sign); // axis 1 = col, 2 = row; sign ±1
+    static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
 
     MapperConfig cfg_;
-    bool shift_ = false;
 
-    // Latched relative controls: float accumulator + last integer sent.
-    double crossfader_ = 64.0;
-    int crossfader_sent_ = 64;
-    std::array<double, 2> volume_ = {100.0, 100.0};
-    std::array<int, 2> volume_sent_ = {100, 100};
-    std::array<double, 2> filter_ = {64.0, 64.0};
-    std::array<int, 2> filter_sent_ = {64, 64};
-    std::array<double, 2> low_eq_ = {64.0, 64.0};
-    std::array<int, 2> low_eq_sent_ = {64, 64};
-    std::array<int, 2> pitch_ = {64, 64};   // spring-back, never latched
-    std::array<int, 2> pitch_sent_ = {64, 64};
+    // Cursor.
+    int col_ = 2, row_ = 8;
 
-    std::array<bool, BtnCount> prev_btn_{};
-    // Channel each shifted button's NoteOn used; its NoteOff replays this.
-    std::array<std::uint8_t, BtnCount> btn_ch_{};
+    // Navigation state machine (B-gated left stick).
+    bool nav_active_ = false;
+    int nav_axis_ = 0;  // 0 none, 1 horizontal, 2 vertical
+    int nav_sign_ = 0;  // -1 / +1
+    int nav_timer_ms_ = 0;
+
+    // A-button activation: remembers (ch, note) so NoteOff always replays.
+    bool prev_a_ = false;
+    int active_ch_ = -1;
+    int active_note_ = 0;
+
+    // Edge trackers for LB / RB / R3.
+    bool prev_lb_ = false, prev_rb_ = false, prev_r3_ = false;
+
+    // Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
+    std::array<KnobState, 3 * 16> knobs_{};
 };
 
 } // namespace xboxdj
