@@ -101,11 +101,15 @@ active deck):
 | **R3** (stick click) | Reset the focused KNOB to its default (64; Volume = 100) and force-emit its CC. Silent on BTN nodes. |
 | **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. |
 | **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). |
-| **Y** | Instant sync on the active deck. |
-| **X** | Instant load-selected-track on the active deck. |
+| **Y** | Instant sync toggle on the active deck, and jumps the cursor to that deck's Sync node. |
+| **X** | Tap (release): load-selected-track on the active deck. Hold: Left Stick up/down sizes the loop (double / halve, 380 ms initial, 160 ms repeat) — the cursor never moves while X is held, and no Load fires on release. |
 | **LB / RB** | Polar-opposite mirror jump, same row: LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). |
 | **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. |
 | **D-pad ↑ / ↓** | Library browse up / down (ch2 notes 44 / 45). |
+| **D-pad ← / →** (M1 / M2) | Instant zone jump: Gain of the active deck / Play of the active deck. |
+| **L3** (stick click) | Instant zone jump: Hotcue 1 of the active deck. |
+| **Back** | Instant zone jump: Filter of the active deck. |
+| **Start** | Instant zone jump: Crossfader (active deck unchanged). |
 
 ## NoteOff hotcue/cue fix
 
@@ -115,11 +119,11 @@ NoteOn (`0x9n`) and NoteOff (`0x8n`) of notes 37 / 39–42 to the same
 into `1` and the release into `0`, so a hotcue or cue can never stick on.
 Play / Sync / PFL / Load / Loop are press-only toggles and bind NoteOn alone.
 
-## MIDI layout (51 bindings)
+## MIDI layout (55 bindings)
 
 | Channel | Notes | CCs |
 |---------|-------|-----|
-| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
+| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
 | Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
 | Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
 

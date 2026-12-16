@@ -8,7 +8,7 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3: 35-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.1: 35-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
@@ -80,13 +80,24 @@ nav_timer_ms_ = 0;
 hold_a_ = Hold{};
 hold_b_ = Hold{};
 hold_y_ = Hold{};
-hold_x_ = Hold{};
+x_held_ = false;
+x_deck_ = 1;
+x_used_for_loop_ = false;
+loop_sign_ = 0;
+loop_timer_ms_ = 0;
 prev_dpad_up_ = false;
 prev_dpad_down_ = false;
+prev_dpad_left_ = false;
+prev_dpad_right_ = false;
 prev_a_ = false;
 prev_lb_ = false;
 prev_rb_ = false;
 prev_r3_ = false;
+prev_x_ = false;
+prev_y_ = false;
+prev_start_ = false;
+prev_back_ = false;
+prev_l3_ = false;
 knobs_.fill(KnobState{});
 // Every knob node starts latched at its per-control default (no emission).
 for (int i = 0; i < kNodeCount; ++i) {
@@ -140,6 +151,20 @@ static_cast<std::uint8_t>(h.ch),
 static_cast<std::uint8_t>(h.note), 0});
 h.held = false;
 }
+}
+
+// X hold + Left Stick Up/Down: loop double (48) / halve (49) pulses on the
+// deck captured at the X press. Marks X as used so release skips Load.
+void Mapper::emit_loop_size(std::vector<MidiEvent>& out, int sign) {
+const int note = sign < 0 ? 48 : 49;
+const int ch = x_deck_ - 1;
+out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+static_cast<std::uint8_t>(ch),
+static_cast<std::uint8_t>(note), 127});
+out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+static_cast<std::uint8_t>(ch),
+static_cast<std::uint8_t>(note), 0});
+x_used_for_loop_ = true;
 }
 
 void Mapper::set_focused(NodeId n) {
@@ -200,8 +225,53 @@ set_focused(D2_VOL);
 prev_lb_ = in.lb;
 prev_rb_ = in.rb;
 
-// ---- Left stick: ALWAYS-ON spatial navigator (no B hold required) ----
-{
+// ---- X: tap = Load on release; hold = loop-size mode (Left Stick only) ----
+// Processed BEFORE the left-stick block so the press frame already gates it.
+if (in.x && !prev_x_) {
+x_held_ = true;
+x_used_for_loop_ = false;
+x_deck_ = active_deck_;
+// No MIDI on press: Load fires on release only when unused for loops.
+} else if (!in.x && x_held_) {
+x_held_ = false;
+if (!x_used_for_loop_) {
+out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+static_cast<std::uint8_t>(x_deck_ - 1), 44, 127});
+out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+static_cast<std::uint8_t>(x_deck_ - 1), 44, 0});
+}
+// Reset loop-size repeat state; nav restarts fresh on the next deflection.
+loop_sign_ = 0;
+loop_timer_ms_ = 0;
+nav_active_ = false;
+nav_axis_ = 0;
+nav_sign_ = 0;
+nav_timer_ms_ = 0;
+}
+prev_x_ = in.x;
+
+// ---- Left stick: ALWAYS-ON spatial navigator, or loop sizing under X ----
+if (x_held_) {
+// X held: the left stick NEVER moves the cursor. Up = loop double,
+// Down = loop halve, same edge + 380/160 ms cadence as navigation.
+const int sign = in.lefty < -cfg_.nav_threshold ? -1 // up = double
+: in.lefty > cfg_.nav_threshold ? +1   // down = halve
+: 0;
+if (sign == 0) {
+loop_sign_ = 0; // centered: reset the repeat state
+loop_timer_ms_ = 0;
+} else if (sign != loop_sign_) {
+emit_loop_size(out, sign); // fresh flick: one immediate step
+loop_sign_ = sign;
+loop_timer_ms_ = cfg_.nav_initial_delay_ms;
+} else {
+loop_timer_ms_ -= dt_ms;
+while (loop_timer_ms_ <= 0) {
+emit_loop_size(out, loop_sign_);
+loop_timer_ms_ += cfg_.nav_repeat_ms;
+}
+}
+} else {
 const double ax = std::fabs(in.leftx);
 const double ay = std::fabs(in.lefty);
 int axis = 0, sign = 0;
@@ -269,10 +339,31 @@ update_hold(hold_a_, false, 0, 0, out);
 }
 prev_a_ = in.a;
 
-// ---- B / Y / X: instant Loop / Sync / Load on the active deck ----
+// ---- B / Y: instant Loop / Sync on the active deck ----
 update_hold(hold_b_, in.b, active_deck_ - 1, 46, out); // beatloop 4
 update_hold(hold_y_, in.y, active_deck_ - 1, 38, out); // sync
-update_hold(hold_x_, in.x, active_deck_ - 1, 44, out); // load selected
+if (in.y && !prev_y_) {
+// Y also jumps the cursor to the active deck's Sync node.
+set_focused(active_deck_ == 2 ? D2_SYNC : D1_SYNC);
+}
+prev_y_ = in.y;
+
+// ---- Instant zone jumps (rising edges, active deck preserved) ----
+if (in.dpad_left && !prev_dpad_left_) // M1 paddle -> Gain
+set_focused(active_deck_ == 2 ? D2_GAIN : D1_GAIN);
+if (in.dpad_right && !prev_dpad_right_) // M2 paddle -> Play
+set_focused(active_deck_ == 2 ? D2_PLAY : D1_PLAY);
+if (in.l3 && !prev_l3_) // L3 stick click -> Hotcue 1
+set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
+if (in.back && !prev_back_) // Back / View -> Filter
+set_focused(active_deck_ == 2 ? D2_FILTER : D1_FILTER);
+if (in.start && !prev_start_) // Start / Menu -> Crossfader (deck 0: deck kept)
+set_focused(CROSSFADER);
+prev_dpad_left_ = in.dpad_left;
+prev_dpad_right_ = in.dpad_right;
+prev_l3_ = in.l3;
+prev_back_ = in.back;
+prev_start_ = in.start;
 
 // ---- D-Pad Up/Down: library browse (ch 2 notes 44 / 45, tap) ----
 if (in.dpad_up && !prev_dpad_up_) {

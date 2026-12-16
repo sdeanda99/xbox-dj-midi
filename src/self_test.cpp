@@ -1,4 +1,4 @@
-// Spatial Console v3 self-test: every rule and all 35 graph nodes, driven by
+// Spatial Console v3.1 self-test: every rule and all 35 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
@@ -88,7 +88,7 @@ std::optional<PathStep> bfs_path(xboxdj::NodeId from,
 } // namespace
 
 int run_self_test(int delay_ms, int wait_subscriber_ms) {
-    std::printf("=== xbox-dj-midi self-test (Spatial Console v3) ===\n");
+    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.1) ===\n");
 
     xboxdj::MidiOut midi;
     std::string err;
@@ -293,24 +293,33 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 mapper.focused() == xboxdj::D1_RATE,
             "offs ch1=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOff, 1, 46)) +
                 " offs ch0=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOff, 0, 46)));
-        // Now deck 1: Y -> sync 38, X -> load 44.
+        // Now deck 1: Y -> sync 38 + jump cursor to the deck's Sync node;
+        // X tap -> Load 44 pulse on RELEASE (press is silent).
         mark = all.size();
         g = xboxdj::GamepadInput{};
         g.y = true;
         run(g, 2);
         g.y = false;
         run(g, 1);
-        add("P4 Y on deck 1", "NoteOn ch0 38 127",
-            has_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 38, 127),
-            "deck=" + std::to_string(mapper.active_deck()));
+        add("P4 Y on deck 1", "NoteOn ch0 38 127 + jump to Sync D1",
+        has_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 38, 127) &&
+        mapper.focused() == xboxdj::D1_SYNC,
+        "deck=" + std::to_string(mapper.active_deck()) +
+        " focused=" + label_of(mapper.focused()));
         mark = all.size();
+        g = xboxdj::GamepadInput{};
         g.x = true;
         run(g, 2);
+        const bool x_silent_on_press = all.size() == mark;
         g.x = false;
         run(g, 1);
-        add("P4 X on deck 1", "NoteOn ch0 44 127",
-            has_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44, 127),
-            "deck=" + std::to_string(mapper.active_deck()));
+        auto wX = window(mark);
+        add("P4 X tap -> Load pulse on release", "silent press, NoteOn+NoteOff ch0 44",
+        x_silent_on_press &&
+        has_note(wX, xboxdj::MidiEvent::Type::NoteOn, 0, 44, 127) &&
+        has_note(wX, xboxdj::MidiEvent::Type::NoteOff, 0, 44, 0),
+        "press_silent=" + std::to_string(x_silent_on_press) +
+        " on=" + std::to_string(count_note(wX, xboxdj::MidiEvent::Type::NoteOn, 0, 44)));
         // B on a deck-0 node targets the active deck (stays 1 here).
         walk_to(xboxdj::CROSSFADER);
         mark = all.size();
@@ -325,7 +334,90 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         idle(1);
     }
 
-    // --- P5: LB / RB polar-opposite mirror jumps ---
+    // --- P4b: X hold + Left Stick = loop double/halve on the pressed deck ---
+    {
+        // Anchored on CROSSFADER (deck 0): X captures active deck 1 at press.
+        xboxdj::GamepadInput g;
+        std::size_t mark = all.size();
+        g.x = true;
+        run(g, 2);
+        add("P4X X hold silent on press", "0 events while X held", all.size() == mark,
+        std::to_string(all.size() - mark) + " events");
+        g.lefty = -1.0f; // fresh flick up: one loop double, cursor frozen
+        run(g, 1);
+        auto w = window(mark);
+        add("P4X X+LStick up = loop double", "NoteOn+NoteOff ch0 48, focus frozen",
+        count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 48) == 1 &&
+        count_note(w, xboxdj::MidiEvent::Type::NoteOff, 0, 48) == 1 &&
+        mapper.focused() == xboxdj::CROSSFADER,
+        "ons=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 48)));
+        g.lefty = 0.0f; // centering resets the loop-size repeat state
+        run(g, 1);
+        mark = all.size();
+        g.lefty = -1.0f; // hold up 21 frames: immediate + 1 repeat (380 + 160 ms)
+        run(g, 21);
+        add("P4X loop size repeats (380 ms + 160 ms)", "2 loop doubles in 21 frames",
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 48) == 2,
+        "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 48)));
+        mark = all.size();
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        g.leftx = 1.0f; // horizontal stick while X held: inert, no cursor move
+        run(g, 3);
+        add("P4X X hold + horizontal stick inert", "0 events, focus frozen",
+        all.size() == mark && mapper.focused() == xboxdj::CROSSFADER,
+        std::to_string(all.size() - mark) + " events");
+    // Flick down: loop halve; X release after loop sizing must NOT fire Load.
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run(g, 1);
+        g.lefty = 1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P4X X+LStick down = loop halve", "NoteOn+NoteOff ch0 49",
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 49) == 1 &&
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOff, 0, 49) == 1,
+        "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 49)));
+        g.lefty = 0.0f;
+        run(g, 1);
+        mark = all.size();
+        g.x = false;
+        run(g, 2);
+        add("P4X X release after loop sizing: no Load", "0 NoteOn ch0 44",
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 0,
+        "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44)));
+    // Deck 2: loop sizing targets ch1 (X captures deck 2 at press).
+        ensure_deck(2); // nav walk to D2_CUE; X not held
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run(g, 1);
+        g.lefty = -1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P4X deck 2: X+LStick up = loop double ch1", "NoteOn ch1 48, none ch0",
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 48) == 1 &&
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 48) == 0,
+        "ons ch1=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 48)));
+        g.lefty = 1.0f; // direction change while held: fresh immediate halve
+        run(g, 1);
+        add("P4X deck 2: X+LStick down = loop halve ch1", "NoteOn ch1 49",
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 49) == 1,
+        "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 49)));
+        g.lefty = 0.0f;
+        run(g, 1);
+        mark = all.size();
+        g.x = false;
+        run(g, 2);
+        add("P4X deck 2 X release: no Load", "0 NoteOn ch1 44",
+        count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 44) == 0,
+        "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 44)));
+    // Restore P5 entry state: deck 1, cursor on Crossfader.
+        ensure_deck(1);
+        walk_to(xboxdj::CROSSFADER);
+        idle(1);
+    }
+
+// --- P5: LB / RB polar-opposite mirror jumps ---
     {
         nav(0.0f, 0.0f); // centered at Crossfader (deck 0)
         xboxdj::GamepadInput g;
@@ -638,11 +730,11 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             else
                 note_pairs.insert(e.channel * 16 + e.data1);
         }
-        // 19 knob CCs; notes: ch0 = 8 node buttons + Load 44 + Loop 46 = 10,
-        // ch1 = 8 node buttons + Loop 46 = 9, plus library 44/45 on ch2 = 2
-        // -> 21 unique (ch, note) pairs.
-        add("P12 unique MIDI pairs", "19 CC pairs, 21 note pairs",
-            cc_pairs.size() == 19 && note_pairs.size() == 21,
+        // 19 knob CCs; notes: ch0 = 8 node buttons + Load 44 + Loop 46 + loop-size
+        // 48/49 = 12, ch1 = 8 node buttons + Loop 46 + loop-size 48/49 = 11, plus
+        // library 44/45 on ch2 = 2 -> 25 unique (ch, note) pairs.
+        add("P12 unique MIDI pairs", "19 CC pairs, 25 note pairs",
+        cc_pairs.size() == 19 && note_pairs.size() == 25,
             "cc=" + std::to_string(cc_pairs.size()) + " notes=" +
                 std::to_string(note_pairs.size()));
         add("P12 graph walks intact", "every BFS step landed exactly", walk_ok,

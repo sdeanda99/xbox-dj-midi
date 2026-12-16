@@ -1,4 +1,4 @@
-/* Xbox DJ MIDI — Spatial Console v3 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.1 controller script for Mixxx 2.5.
  *
  * 35-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
@@ -11,6 +11,9 @@
  * NoteOff fix: cue + hotcue1..4 are holdable momentaries. The XML maps BOTH
  * NoteOn (0x9n) and NoteOff (0x8n) to the same <key>; isPress() below turns
  * a press into 1 and a release into 0, so hotcues/cue can never stick on.
+ *
+ * v3.1: notes 0x30/0x31 = loop double / halve (X held + Left Stick),
+ * Y toggles sync_enabled (SYNC indicator lights while locked).
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl.
@@ -38,10 +41,8 @@ XboxDJ.cue = function (channel, control, value, status, group) {
 };
 
 XboxDJ.sync = function (channel, control, value, status, group) {
-    if (isPress(status, value)) {
-        engine.setValue(group, "beatsync", 1);
-        engine.setValue(group, "beatsync", 0);
-    }
+    // Y = Sync lock toggle: Mixxx lights the SYNC indicator while enabled.
+    if (isPress(status, value)) script.toggleControl(group, "sync_enabled");
 };
 
 XboxDJ.hotcue1 = function (channel, control, value, status, group) {
@@ -77,6 +78,21 @@ XboxDJ.beatloop = function (channel, control, value, status, group) {
         var k = engine.getValue(group, "loop_enabled") ? "reloop_toggle" : "beatloop_activate";
         engine.setValue(group, k, 1);
         engine.setValue(group, k, 0);
+    }
+};
+
+// X held + Left Stick Up/Down: loop double / halve on the active deck.
+XboxDJ.loopDouble = function (channel, control, value, status, group) {
+    if (isPress(status, value)) {
+        engine.setValue(group, "loop_double", 1);
+        engine.setValue(group, "loop_double", 0);
+    }
+};
+
+XboxDJ.loopHalve = function (channel, control, value, status, group) {
+    if (isPress(status, value)) {
+        engine.setValue(group, "loop_halve", 1);
+        engine.setValue(group, "loop_halve", 0);
     }
 };
 

@@ -6,7 +6,7 @@ Steps:
   2. xbox-dj-midi --check-device (live gamepad or 1a34:f517 dongle).
   3. xbox-dj-midi --self-test on the real ALSA port, captured live with
      aseqdump (all NoteOn/NoteOff/CC events).
-  4. Node closed-loop test: dispatch captured events through the 51-binding
+  4. Node closed-loop test: dispatch captured events through the 55-binding
      Mixxx XML table into the JS handlers; assert every v3 feature row,
      including press+release for cue/hotcues and the reloop_toggle path.
 
@@ -131,7 +131,7 @@ def parse_aseqdump(out):
 
 
 def step_mixxx(events):
-    print("== Step 4: Mixxx closed-loop mapping (51 bindings) ==")
+    print("== Step 4: Mixxx closed-loop mapping (55 bindings) ==")
     if not events:
         record("node mapping test", False, "no captured events")
         return False

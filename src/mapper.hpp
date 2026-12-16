@@ -1,8 +1,11 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3: 35-node explicit spatial graph (Mixxx LateNight layout).
+// Spatial Console v3.1: 35-node explicit spatial graph (Mixxx LateNight layout).
 // Left stick = always-on navigator along graph edges; right stick = master
-// knob turner; A activates focused button; B/Y/X = Loop/Sync/Load on the
-// active deck; LB/RB polar-mirror jumps; LT/RT always-on crossfader.
+// knob turner; A activates focused button; B = Loop on the active deck;
+// X = tap Load / hold + Left Stick Up/Down = loop double/halve;
+// Y = Sync + jump cursor to the active deck's Sync node;
+// D-Pad Left/Right, L3, Back, Start = instant zone jumps;
+// LB/RB polar-mirror jumps; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
 #include <array>
@@ -97,7 +100,7 @@ int active_ch() const { return hold_a_.held ? hold_a_.ch : -1; } // A-held butto
 int active_note() const { return hold_a_.note; }   // A-held button note
 bool b_held() const { return hold_b_.held; }    // Loop held (HUD indicator)
 bool y_held() const { return hold_y_.held; }    // Sync held (HUD indicator)
-bool x_held() const { return hold_x_.held; }    // Load held (HUD indicator)
+bool x_held() const { return x_held_; }         // X held (loop-size mode HUD)
 // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
 int knob_value(int ch, int cc) const;
 const MapperConfig& config() const { return cfg_; }
@@ -121,6 +124,7 @@ double shape_stick(double v) const;   // v in [-1, 1] -> [-1, 1]
 double shape_trigger(double t) const; // t in [0, 1]  -> [0, 1]
 void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent);
 void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>& out);
+void emit_loop_size(std::vector<MidiEvent>& out, int sign); // -1 double, +1 halve
 void set_focused(NodeId n); // updates active_deck when the node belongs to a deck
 NodeId up_of(NodeId n) const;             // CROSSFADER up depends on active_deck
 NodeId neighbor(NodeId n, int axis, int sign) const; // axis 1 = x, 2 = y; sign ±1
@@ -139,12 +143,24 @@ int nav_axis_ = 0;  // 0 none, 1 horizontal, 2 vertical
 int nav_sign_ = 0;  // -1 / +1
 int nav_timer_ms_ = 0;
 
-// Button holds (A on focused [BTN]; B / Y / X on the active deck).
-Hold hold_a_, hold_b_, hold_y_, hold_x_;
+// Button holds (A on focused [BTN]; B / Y on the active deck).
+Hold hold_a_, hold_b_, hold_y_;
+
+// X hold state: tap = Load on release; hold + Left Stick Up/Down =
+// loop double (note 48) / halve (note 49) on the deck active at press.
+bool x_held_ = false;
+int x_deck_ = 1;               // active deck captured on the X rising edge
+bool x_used_for_loop_ = false; // loop sizing fired -> suppress Load on release
+int loop_sign_ = 0;            // loop-size stick direction: -1 up, +1 down, 0 none
+int loop_timer_ms_ = 0;        // loop-size repeat timer (nav cadence)
+
 bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 
-// Edge trackers for A / LB / RB / R3.
+// Edge trackers for A / LB / RB / R3 / X / Y / zone-jump buttons.
 bool prev_a_ = false, prev_lb_ = false, prev_rb_ = false, prev_r3_ = false;
+bool prev_x_ = false, prev_y_ = false;
+bool prev_start_ = false, prev_back_ = false, prev_l3_ = false;
+bool prev_dpad_left_ = false, prev_dpad_right_ = false;
 
 // Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
 std::array<KnobState, 3 * 16> knobs_{};

@@ -170,7 +170,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.1 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -181,13 +181,18 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                 gamepad_ok ? "\033[32m" : "\033[33m", gamepad_name,
                 gamepad_ok ? "\033[0m" : " (waiting...)");
     // Navigation badge (left stick is always on) + B/Y/X hold indicators.
-    std::printf("%s \033[90mleft stick = move (always on)\033[0m   ",
-                mapper.nav_navigating() ? "\033[1m\033[32m[NAV: MOVING]\033[0m"
-                                        : "\033[90m[NAV: READY]\033[0m");
+    // While X is held the left stick switches to loop sizing, not navigation.
+    if (mapper.x_held()) {
+        std::printf("\033[1m\033[33m[X HELD: LOOP SIZE UP/DN]\033[0m "
+                    "\033[90mleft stick = loop double / halve\033[0m   ");
+    } else {
+        std::printf("%s \033[90mleft stick = move (always on)\033[0m   ",
+                    mapper.nav_navigating() ? "\033[1m\033[32m[NAV: MOVING]\033[0m"
+                                            : "\033[90m[NAV: READY]\033[0m");
+    }
     if (mapper.button_active()) std::printf("\033[1m\033[33m[A]\033[0m ");
     if (mapper.b_held()) std::printf("\033[1m\033[36m[B:LOOP]\033[0m ");
     if (mapper.y_held()) std::printf("\033[1m\033[36m[Y:SYNC]\033[0m ");
-    if (mapper.x_held()) std::printf("\033[1m\033[36m[X:LOAD]\033[0m ");
     std::printf("\n\n");
     // Column headers.
     std::printf("  ");
@@ -231,8 +236,10 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     } else {
         for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
     }
-    std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  Y=Sync  X=Load  "
-                "LB/RB=Mirror  LT/RT=Xfade  R3=Reset  DPad=Lib  q=quit\033[0m\n");
+    std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  X+LStick=LoopSz  "
+                "X=Load(tap)  Y=Sync+Jump  M1/Left=Gain  M2/Right=Play  L3=HC1  "
+                "Back=Filter  Start=Xfade  LB/RB=Mirror  LT/RT=Xfade  R3=Reset  "
+                "DPadUp/Dn=Lib  q=quit\033[0m\n");
     std::fflush(stdout);
 }
 // ---------------------------------------------------------------------------

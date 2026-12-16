@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.1 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -289,21 +289,156 @@ static void test_b_y_x() {
     check(count_note(evs, MidiEvent::Type::NoteOff, 0, 46) == 1 &&
               count_note(evs, MidiEvent::Type::NoteOff, 1, 46) == 0,
           "B NoteOff safety: ch0 46 once, never ch1");
-    // Y / X on deck 2.
+    // Y / X on deck 2. Y jumps the cursor to the deck's Sync node.
     g = GamepadInput{};
     g.y = true;
     evs = run_col(m, g, 1);
-    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 38, 127), "Y deck 2 -> NoteOn ch1 38");
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 38, 127) &&
+    m.focused() == xboxdj::D2_SYNC,
+    "Y deck 2 -> NoteOn ch1 38 + jump to Sync D2");
+    // X: press is silent; a tap fires the Load pulse on release.
+    run_col(m, GamepadInput{}, 1); // flush Y's release NoteOff
     g = GamepadInput{};
     g.x = true;
+    evs = run_col(m, g, 2);
+    check(evs.empty(), "X press is silent (Load fires on release)");
+    g = GamepadInput{};
     evs = run_col(m, g, 1);
-    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 44, 127), "X deck 2 -> NoteOn ch1 44");
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 44, 127) &&
+    has_note(evs, MidiEvent::Type::NoteOff, 1, 44, 0),
+    "X tap deck 2 -> Load pulse on release");
     // B on a deck-0 node targets the active deck (2 here).
     walk_to(m, xboxdj::MASTER_MAIN);
     g = GamepadInput{};
     g.b = true;
     evs = run_col(m, g, 1);
     check(has_note(evs, MidiEvent::Type::NoteOn, 1, 46, 127), "B on master node -> active deck ch1");
+}
+
+// X hold + Left Stick Up/Down = loop double/halve on the pressed deck;
+// the cursor never moves, and release after loop sizing skips Load.
+static void test_x_hold_loop() {
+    Mapper m;
+    ensure_deck(m, 1);
+    check(walk_to(m, xboxdj::CROSSFADER), "anchor crossfader");
+    GamepadInput g;
+    g.x = true;
+    auto evs = run_col(m, g, 2);
+    check(evs.empty(), "X hold: silent on press");
+    // Fresh flick up: one loop double, cursor frozen.
+    g.lefty = -1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 48) == 1 &&
+    count_note(evs, MidiEvent::Type::NoteOff, 0, 48) == 1 &&
+    m.focused() == xboxdj::CROSSFADER,
+    "X+LStick up: one loop double ch0 48, cursor frozen");
+    // Centering resets the loop-size repeat state.
+    g.lefty = 0.0f;
+    evs = run_col(m, g, 1);
+    check(evs.empty(), "centering resets loop-size state");
+    // Hold up 21 frames: immediate + 1 repeat at the 380/160 ms cadence.
+    g.lefty = -1.0f;
+    evs = run_col(m, g, 21);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 48) == 2,
+    "X+LStick held: repeat at 380+160 ms cadence");
+    // Horizontal stick while X held: inert, no cursor move.
+    g = xboxdj::GamepadInput{};
+    g.x = true;
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 3);
+    check(evs.empty() && m.focused() == xboxdj::CROSSFADER,
+    "X hold + horizontal stick: inert, no cursor move");
+    // Flick down: loop halve; release X after loop sizing: no Load pulse.
+    g = xboxdj::GamepadInput{};
+    g.x = true;
+    run_col(m, g, 1);
+    g.lefty = 1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 49) == 1,
+    "X+LStick down: loop halve ch0 49");
+    g.lefty = 0.0f;
+    run_col(m, g, 1);
+    g.x = false;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0,
+    "X release after loop sizing: no Load pulse");
+    // Deck 2: loop sizing targets ch1.
+    ensure_deck(m, 2);
+    g = xboxdj::GamepadInput{};
+    g.x = true;
+    run_col(m, g, 1);
+    g.lefty = -1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 48) == 1 &&
+    count_note(evs, MidiEvent::Type::NoteOn, 0, 48) == 0,
+    "deck 2: X+LStick up -> loop double ch1 48");
+    g.lefty = 0.0f;
+    run_col(m, g, 1);
+    g.x = false;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 0,
+    "deck 2 X release after loop: no Load");
+}
+
+// Instant zone jumps: DPad Left/Right (M1/M2), L3, Back, Start on both decks.
+static void test_zone_jumps() {
+    Mapper m;
+    GamepadInput g;
+    g.dpad_left = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_GAIN && m.active_deck() == 1, "M1/Left -> Gain D1 (deck 1)");
+    g = GamepadInput{};
+    g.dpad_right = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_PLAY, "M2/Right -> Play D1");
+    g = GamepadInput{};
+    g.l3 = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_HC1, "L3 -> Hotcue 1 D1");
+    g = GamepadInput{};
+    g.back = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_FILTER, "Back -> Filter D1");
+    g = GamepadInput{};
+    g.start = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::CROSSFADER && m.active_deck() == 1,
+    "Start -> Crossfader, deck kept");
+    // Deck 2.
+    ensure_deck(m, 2);
+    g = GamepadInput{};
+    g.dpad_left = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_GAIN, "M1/Left -> Gain D2");
+    g = GamepadInput{};
+    g.dpad_right = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_PLAY, "M2/Right -> Play D2");
+    g = GamepadInput{};
+    g.l3 = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_HC1, "L3 -> Hotcue 1 D2");
+    g = GamepadInput{};
+    g.back = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_FILTER, "Back -> Filter D2");
+    g = GamepadInput{};
+    g.start = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::CROSSFADER && m.active_deck() == 2,
+    "Start -> Crossfader, deck 2 kept");
+    // Edge-only: a held zone button jumps exactly once.
+    g = GamepadInput{};
+    g.dpad_left = true;
+    auto evs = run_col(m, g, 5);
+    check(evs.empty() && m.focused() == xboxdj::D2_GAIN,
+    "zone jump is edge-only (held = one jump, silent)");
+    // Y jumps to the active deck's Sync node.
+    ensure_deck(m, 1);
+    g = GamepadInput{};
+    g.y = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_SYNC, "Y -> jump to Sync D1");
 }
 
 static void test_lb_rb_mirror() {
@@ -538,14 +673,16 @@ static void test_json_config() {
 }
 
 int main() {
-    std::printf("Spatial Console v3 mapper tests\n");
+    std::printf("Spatial Console v3.1 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
     test_neighbor_walks();
     test_deck_tracking();
     test_b_y_x();
-    test_lb_rb_mirror();
+test_x_hold_loop();
+test_zone_jumps();
+test_lb_rb_mirror();
     test_right_stick();
     test_r3_reset();
     test_a_activate();
