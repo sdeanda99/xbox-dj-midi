@@ -2,7 +2,7 @@
   "deadzone": 0.12,
   "curve": 1.6,
   "relative_step": 0.025,
-  "nav_threshold": 0.50,
-  "nav_initial_delay_ms": 260,
-  "nav_repeat_ms": 130
+  "nav_threshold": 0.60,
+  "nav_initial_delay_ms": 380,
+  "nav_repeat_ms": 160
 }

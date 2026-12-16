@@ -1,12 +1,13 @@
 // Closed-loop validation: Xbox DJ MIDI XML mapping + JS handlers vs captured
 // live ALSA MIDI events (from `aseqdump -p "Xbox DJ MIDI:Xbox DJ MIDI"`).
 //
-// Spatial Console v2: 45 controls (19 CCs + 26 notes) across ch1/ch2/ch3.
+// Spatial Console v3: 51 bindings (cue + hotcue1..4 dual-bound to NoteOn AND
+// NoteOff) across ch1/ch2/ch3, matching the 35-node LateNight graph.
 //
 // Usage: node test_mixxx_mapping.mjs [events.json]   (JSON on stdin if no arg)
 // JSON:  {"events": [{"status": 144, "data1": 36, "data2": 127}, ...]}
 //
-// Exit 0 only when schema, VM load, and all 45 feature rows pass.
+// Exit 0 only when schema, VM load, and every feature row pass.
 import fs from "node:fs";
 import vm from "node:vm";
 
@@ -49,7 +50,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("45 <control> entries", controls.length === 45, `found ${controls.length}`);
+check("51 <control> entries", controls.length === 51, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -57,42 +58,46 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-const D1N = [
-    ["[Channel1]", "0x90", "0x24"], ["[Channel1]", "0x90", "0x25"], ["[Channel1]", "0x90", "0x26"],
-    ["[Channel1]", "0x90", "0x27"], ["[Channel1]", "0x90", "0x28"], ["[Channel1]", "0x90", "0x29"],
-    ["[Channel1]", "0x90", "0x2A"], ["[Channel1]", "0x90", "0x2B"], ["[Channel1]", "0x90", "0x2C"],
-    ["[Channel1]", "0x90", "0x2D"], ["[Channel1]", "0x90", "0x2E"], ["[Channel1]", "0x90", "0x2F"],
+// Per deck: 5 press notes + 5 holdables x 2 statuses + 7 CCs = 22 entries.
+const deckRows = (g, sOn, sOff, sCc) => [
+    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E"].map((m) => [g, sOn, m]),
+    ...["0x25", "0x27", "0x28", "0x29", "0x2A"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
+    ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A"].map((m) => [g, sCc, m]),
 ];
-const D1C = [
-    ["[Channel1]", "0xB0", "0x01"], ["[Channel1]", "0xB0", "0x02"], ["[Channel1]", "0xB0", "0x03"],
-    ["[Channel1]", "0xB0", "0x04"], ["[Channel1]", "0xB0", "0x05"], ["[Channel1]", "0xB0", "0x07"],
-    ["[Channel1]", "0xB0", "0x0A"],
-];
-const MASTER = [
-    ["[Library]", "0x92", "0x2C"], ["[Library]", "0x92", "0x2D"],
-    ["[Master]", "0xB2", "0x01"], ["[Master]", "0xB2", "0x02"],
-    ["[EffectRack1_EffectUnit1]", "0xB2", "0x03"], ["[Master]", "0xB2", "0x04"],
-    ["[Master]", "0xB2", "0x08"],
-];
-const D2 = (rows, sFrom, sTo) =>
-    rows.map(([g, s, m]) => [g.replace("[Channel1]", "[Channel2]"), s.replace(sFrom, sTo), m]);
 const EXPECTED = [
-    ...D1N, ...D1C,
-    ...D2(D1N, "0x90", "0x91"),
-    ...D2(D1C, "0xB0", "0xB1"),
-    ...MASTER,
+    ...deckRows("[Channel1]", "0x90", "0x80", "0xB0"),
+    ...deckRows("[Channel2]", "0x91", "0x81", "0xB1"),
+    ["[Library]", "0x92", "0x2C"], ["[Library]", "0x92", "0x2D"],
+    ["[Master]", "0xB2", "0x01"], ["[Master]", "0xB2", "0x02"], ["[Master]", "0xB2", "0x04"],
+    ["[Master]", "0xB2", "0x05"], ["[Master]", "0xB2", "0x08"],
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches kGrid spec exactly (45 rows)",
+check("routing table matches v3 spec exactly (51 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
+
+// NoteOff fix: cue + hotcue1..4 must be bound to BOTH NoteOn and NoteOff on
+// every deck, so a release (0x8n) reaches the same handler and clears the key.
+{
+    const holdNotes = { cue: 0x25, hotcue1: 0x27, hotcue2: 0x28, hotcue3: 0x29, hotcue4: 0x2A };
+    let dualOK = true;
+    for (const [k, note] of Object.entries(holdNotes)) {
+        for (const [sOn, sOff] of [[0x90, 0x80], [0x91, 0x81]]) {
+            const on = controls.some((c) => c.key === `XboxDJ.${k}` && c.statusNum === sOn && c.midinoNum === note);
+            const off = controls.some((c) => c.key === `XboxDJ.${k}` && c.statusNum === sOff && c.midinoNum === note);
+            if (!on || !off) dualOK = false;
+        }
+    }
+    check("cue + hotcue1..4 dual-bound to NoteOn AND NoteOff (stuck-key fix)", dualOK);
+}
 
 // ------------------------------------------------------------------- VM ----
 const jsSrc = fs.readFileSync(JS_PATH, "utf8");
 const calls = [];
+const engineState = { loop_enabled: 0 };
 const engine = {
-    getValue: (group, key) => { calls.push({ fn: "getValue", args: [group, key] }); return 0; },
+    getValue: (group, key) => { calls.push({ fn: "getValue", args: [group, key] }); return engineState[key] ?? 0; },
     setValue: (group, key, value) => { calls.push({ fn: "setValue", args: [group, key, value] }); },
     setParameter: (group, key, value) => { calls.push({ fn: "setParameter", args: [group, key, value] }); },
 };
@@ -104,10 +109,10 @@ vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
 const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "hotcue4",
-    "pfl", "loadTrack", "fxRoute", "beatloop4", "rateReset", "libraryUp", "libraryDown",
+    "pfl", "loadTrack", "beatloop", "libraryUp", "libraryDown",
     "pregain", "eqHigh", "eqMid", "eqLow", "filter", "volume", "rate", "mainGain",
-    "headGain", "fx1Mix", "masterBalance", "crossfader"];
-check("var XboxDJ defined with all 26 handlers",
+    "headGain", "masterBalance", "headMix", "crossfader"];
+check("var XboxDJ defined with all 24 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -123,22 +128,25 @@ try {
     check("load captured events JSON", false, String(e));
 }
 
-let unmatched = 0;
-for (const ev of events) {
+const dispatch = (ev) => {
     const c = controls.find((c) => c.statusNum === ev.status && c.midinoNum === ev.data1);
-    if (!c) continue; // NoteOff (0x80) and other unbound statuses skipped by design
+    if (!c) return; // unbound NoteOff (play/sync/pfl/load/loop releases) skipped by design
     const fn = c.key.split(".").slice(1).join(".");
     const handler = sandbox.XboxDJ?.[fn];
     if (typeof handler === "function") {
         handler(ev.status & 0x0f, ev.data1, ev.data2, ev.status, c.group);
     }
-}
+};
+for (const ev of events) dispatch(ev);
+
 const nonNoteOffUnmatched = events.filter((ev) =>
     (ev.status & 0xf0) !== 0x80
     && !controls.some((c) => c.statusNum === ev.status && c.midinoNum === ev.data1)).length;
-check("every NoteOn/CC event routed to a binding (only NoteOff unbound)",
+const unmatched = events.length
+    - events.filter((ev) => controls.some((c) => c.statusNum === ev.status && c.midinoNum === ev.data1)).length;
+check("every NoteOn/CC event routed to a binding",
     nonNoteOffUnmatched === 0,
-    `${events.length} events, ${unmatched} NoteOffs skipped by design, ${nonNoteOffUnmatched} unexpected`);
+    `${events.length} events, ${unmatched} unbound NoteOffs skipped by design, ${nonNoteOffUnmatched} unexpected`);
 
 // ------------------------------------------------------------ feature rows -
 const F = (fn, group, key, pred) => (c) =>
@@ -149,7 +157,6 @@ const distinct = (a) => new Set(a).size;
 const sweepOK = (vals) => vals.length >= 2 && distinct(vals) >= 2;
 const centerMap = (v) => Math.max(-1, Math.min(1, v === 64 ? 0 : (v - 64) / 63));
 
-// Per-deck knob groups: [name, cc, handler fn, engine call, group/key]
 const DECKS = [
     ["[Channel1]", "Deck 1"],
     ["[Channel2]", "Deck 2"],
@@ -158,21 +165,21 @@ const EQ_P = { eqHigh: "parameter3", eqMid: "parameter2", eqLow: "parameter1" };
 
 const FEATURES = [];
 for (const [group, label] of DECKS) {
-    // Buttons (NoteOn-driven, value 1)
     FEATURES.push([`${label} Play`, anyCall(F("toggleControl", group, "play"))]);
-    FEATURES.push([`${label} Cue`, anyCall(F("setValue", group, "cue_default", (v) => v === 1))]);
-    FEATURES.push([`${label} Sync`, anyCall(F("setValue", group, "beatsync", (v) => v === 1))]);
+    FEATURES.push([`${label} Cue press & release`,
+        anyCall(F("setValue", group, "cue_default", (v) => v === 1))
+        && anyCall(F("setValue", group, "cue_default", (v) => v === 0))]);
+    FEATURES.push([`${label} Sync pulse`,
+        anyCall(F("setValue", group, "beatsync", (v) => v === 1))
+        && anyCall(F("setValue", group, "beatsync", (v) => v === 0))]);
     for (let i = 1; i <= 4; ++i)
-        FEATURES.push([`${label} Hotcue ${i}`,
-            anyCall(F("setValue", group, `hotcue_${i}_activate`, (v) => v === 1))]);
+        FEATURES.push([`${label} Hotcue ${i} press & release`,
+            anyCall(F("setValue", group, `hotcue_${i}_activate`, (v) => v === 1))
+            && anyCall(F("setValue", group, `hotcue_${i}_activate`, (v) => v === 0))]);
     FEATURES.push([`${label} PFL`, anyCall(F("toggleControl", group, "pfl"))]);
-    FEATURES.push([`${label} Load track`,
-        anyCall(F("setValue", group, "LoadSelectedTrack", (v) => v === 1))]);
-    FEATURES.push([`${label} FX1 route`,
-        anyCall(F("toggleControl", "[EffectRack1_EffectUnit1]", `group_${group}_enable`))]);
-    FEATURES.push([`${label} Loop4`,
-        anyCall(F("setValue", group, "beatloop_4_toggle", (v) => v === 1))]);
-    FEATURES.push([`${label} Rate0`, anyCall(F("setValue", group, "rate", (v) => v === 0))]);
+    FEATURES.push([`${label} Beatloop pulse`,
+        anyCall(F("setValue", group, "beatloop_activate", (v) => v === 1))
+        && anyCall(F("setValue", group, "beatloop_activate", (v) => v === 0))]);
     // Knobs (latched relative CC sweeps)
     FEATURES.push([`${label} Gain`, sweepOK(ccVals("setParameter", group, "pregain"))]);
     for (const [fn, param] of Object.entries(EQ_P))
@@ -183,13 +190,17 @@ for (const [group, label] of DECKS) {
     FEATURES.push([`${label} Volume`, sweepOK(ccVals("setParameter", group, "volume"))]);
     FEATURES.push([`${label} Speed/rate`, sweepOK(ccVals("setValue", group, "rate"))]);
 }
-// Master / FX / Library (ch3)
+// X (Load) is only pressed on deck 1 by the self-test.
+FEATURES.push(["Deck 1 Load pulse",
+    anyCall(F("setValue", "[Channel1]", "LoadSelectedTrack", (v) => v === 1))
+    && anyCall(F("setValue", "[Channel1]", "LoadSelectedTrack", (v) => v === 0))]);
+// Master / Library (ch3)
 FEATURES.push(["Main Gain", sweepOK(ccVals("setParameter", "[Master]", "gain"))]);
 FEATURES.push(["Head Gain", sweepOK(ccVals("setParameter", "[Master]", "headGain"))]);
-FEATURES.push(["FX1 Mix", sweepOK(ccVals("setParameter", "[EffectRack1_EffectUnit1]", "mix"))]);
+FEATURES.push(["Master Balance", sweepOK(ccVals("setValue", "[Master]", "balance"))]);
+FEATURES.push(["Head Mix", sweepOK(ccVals("setValue", "[Master]", "headMix"))]);
 FEATURES.push(["Library Up", anyCall(F("setValue", "[Library]", "MoveVertical", (v) => v === -1))]);
 FEATURES.push(["Library Down", anyCall(F("setValue", "[Library]", "MoveVertical", (v) => v === 1))]);
-FEATURES.push(["Master Balance", sweepOK(ccVals("setValue", "[Master]", "balance"))]);
 {
     const xf = ccVals("setValue", "[Master]", "crossfader");
     const lastCC8 = events.filter((e) => e.status === 0xB2 && e.data1 === 8).pop();
@@ -200,6 +211,24 @@ FEATURES.push(["Master Balance", sweepOK(ccVals("setValue", "[Master]", "balance
 
 for (const [name, ok] of FEATURES)
     check(name, ok, ok ? "" : "no matching engine call in captured stream");
+
+// ------------------------------------------- reloop_toggle second pass ----
+// With loop_enabled = 1, the beatloop press must route to reloop_toggle
+// instead of beatloop_activate (press 1 + release 0), on every deck pressed.
+{
+    engineState.loop_enabled = 1;
+    calls.length = 0;
+    const blOn = events.filter((ev) =>
+        (ev.status === 0x90 || ev.status === 0x91) && ev.data1 === 0x2E);
+    for (const ev of blOn) dispatch(ev);
+    const rl = calls.filter((c) => c.fn === "setValue" && c.args[1] === "reloop_toggle");
+    const act = calls.filter((c) => c.fn === "setValue" && c.args[1] === "beatloop_activate");
+    check("Beatloop reloop_toggle when loop_enabled (press 1 + release 0)",
+        blOn.length > 0
+        && rl.some((c) => c.args[2] === 1) && rl.some((c) => c.args[2] === 0)
+        && act.length === 0,
+        `${blOn.length} loop presses, ${rl.length} reloop calls, ${act.length} activate calls`);
+}
 
 // ---------------------------------------------------------------- report ---
 for (const r of rows) {

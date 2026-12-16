@@ -1,22 +1,25 @@
-# xbox-dj-midi — Spatial Console v2
+# xbox-dj-midi — Spatial Console v3
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
-
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
-reads the gamepad via SDL3 and translates it into a **5×9 spatial DJ console
-grid**: a cursor-addressed layout of 45 controls (19 latched knobs + 26
-momentary buttons) emitted as standard MIDI (Notes + Control Changes) on an
-ALSA Sequencer port named **Xbox DJ MIDI**, which the Mixxx preset maps to
-deck controls.
+reads the gamepad via SDL3 and translates it into a **35-node spatial graph
+modeled on the Mixxx LateNight skin**: deck strips, EQ column, crossfader and
+master section, navigated with the Left Stick and turned with the Right Stick.
+Every control is emitted as standard MIDI (Notes + Control Changes) on an ALSA
+Sequencer port named **Xbox DJ MIDI**, which the Mixxx preset maps to deck
+controls.
 
 ```
-Xbox controller ──USB──> 1a34:f517 dongle ──> SDL3 gamepad
-                                                  │  xbox-dj-midi --monitor
-                                                  ▼
-                                     ALSA seq port "Xbox DJ MIDI"
-                                                  │
-                                                  ▼
-                                        Mixxx 2.5 (Xbox DJ MIDI preset)
+Xbox controller --USB--> 1a34:f517 dongle --> SDL3 gamepad
+                        |
+                        ▼
+                xbox-dj-midi --monitor
+                        |
+                        ▼
+              ALSA seq port "Xbox DJ MIDI"
+                        |
+                        ▼
+             Mixxx 2.5 (Xbox DJ MIDI preset)
 ```
 
 ## Quick start
@@ -24,111 +27,154 @@ Xbox controller ──USB──> 1a34:f517 dongle ──> SDL3 gamepad
 ```bash
 # one-time system setup (installs Mixxx + udev rule; asks for sudo)
 scripts/install-system.sh
-
 # build
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
-ctest --test-dir build --output-on-failure   # optional sanity check
-
-# install to user locations
-mkdir -p ~/.local/bin ~/.config/xbox-dj-midi ~/.mixxx/controllers
-cp build/xbox-dj-midi      ~/.local/bin/xbox-dj-midi
-cp scripts/xbox-dj-start   ~/.local/bin/xbox-dj-start
-cp config/config.json      ~/.config/xbox-dj-midi/config.json
-cp mixxx/Xbox_DJ_MIDI.midi.xml mixxx/Xbox_DJ_MIDI.midi.js ~/.mixxx/controllers/
-
-# run bridge + Mixxx together
+ctest --test-dir build --output-on-failure
+# run bridge + Mixxx together (foreground dashboard, clean Ctrl-C shutdown)
 xbox-dj-start
 ```
 
-In Mixxx, **one time only**: *Preferences → Controllers →* select **Load
-Mapping** → **Xbox DJ MIDI** → **then** check **Enabled**. Until the mapping is
-loaded, checking Enabled does nothing.
+## The spatial console (35 nodes)
 
-## The 5×9 Spatial Console grid
-
-The cursor starts on **Crossfader** (bottom center). Every cell is either a
-**[KNOB]** (latched relative CC, 0..127) or a **[BTN]** (momentary NoteOn /
-NoteOff). The layout is strictly mirror-symmetric: Deck 1 on the left, Deck 2
-on the right, master/FX/library down the center column.
+The cursor starts on the **Crossfader** with Deck 1 active. The Left Stick
+moves it along the exact neighbor edges below — always on, no modifier keys.
+Landing on a Deck 1 / Deck 2 node makes that deck the *active deck* (target of
+B / Y / X); master nodes keep the current deck.
 
 ```
-col 0        col 1        col 2         col 3        col 4
-┌────────────┬────────────┬─────────────┬────────────┬────────────┐
-│ Load D1  B │ Gain D1  K │ Main Gain K │ Gain D2  K │ Load D2  B │
-│ Speed D1 K │ High EQ  K │ Head Gain K │ High EQ  K │ Speed D2 K │
-│ Sync D1  B │ Mid EQ D1 K │ FX1 Mix  K │ Mid EQ D2 K │ Sync D2  B │
-│ Hotcue 1 B │ Low EQ D1 K │ FX1 D1   B │ Low EQ D2 K │ Hotcue 1 B │
-│ Hotcue 2 B │ Filter D1 K │ FX1 D2   B │ Filter D2 K │ Hotcue 2 B │
-│ Hotcue 3 B │ Volume D1 K │ Lib Up   B │ Volume D2 K │ Hotcue 3 B │
-│ Hotcue 4 B │ PFL D1    B │ Lib Down B │ PFL D2    B │ Hotcue 4 B │
-│ Cue D1    B │ Loop4 D1  B │ Master Bal K │ Loop4 D2 B │ Cue D2    B │
-│ Play D1   B │ Rate0 D1  B │ Crossfader K │ Rate0 D2 B │ Play D2   B │
-└────────────┴────────────┴─────────────┴────────────┴────────────┘
-   K = knob (Right Stick)     B = button (A)
+DECK 1                D1 STRIPS              MASTER         D2 STRIPS               DECK 2
+──────────            ─────────              ──────         ────────                ─────────
+Cue D1    Play D1     HiEq D1   MidEq D1     Main           Gain D2   HiEq D2      Cue D2    Play D2
+Hc1..Hc4  Sync D1     LoEq D1   Filter D1    Balance        LoEq D2   MidEq D2     Hc1..Hc4  Sync D2
+Rate D1             | Vol D1  Pfl D1 | Head HeadMix         Filter D2 Vol D2  Pfl D2  Rate D2
+                      |____Crossfader____|
 ```
 
-MIDI channels: Deck 1 = ch 1 (notes 0x24–0x2F, CCs 0x01–0x05/0x07/0x0A),
-Deck 2 = ch 2 (same numbers), Master/FX/Library = ch 3 (notes 0x2C–0x2D,
-CCs 0x01–0x04/0x08).
+Full neighbor graph (`←↑↓→`, `—` = boundary; Up from Crossfader follows the
+active deck):
 
-### Ergonomics contract
+| Node | Type | MIDI | ← | ↑ | ↓ | → |
+|------|------|------|---|---|---|---|
+| Cue D1 | BTN | ch1 n37 | — | — | Play D1 | Hc1 D1 |
+| Play D1 | BTN | ch1 n36 | — | Cue D1 | — | Hc1 D1 |
+| Hc1 D1 | BTN | ch1 n39 | Cue D1 | — | Play D1 | Hc2 D1 |
+| Hc2 D1 | BTN | ch1 n40 | Hc1 D1 | — | Play D1 | Hc3 D1 |
+| Hc3 D1 | BTN | ch1 n41 | Hc2 D1 | — | Play D1 | Hc4 D1 |
+| Hc4 D1 | BTN | ch1 n42 | Hc3 D1 | Sync D1 | Play D1 | Rate D1 |
+| Sync D1 | BTN | ch1 n38 | Hc4 D1 | — | Rate D1 | HiEq D1 |
+| Rate D1 | KNOB | ch1 cc10 | Hc4 D1 | Sync D1 | Play D1 | MidEq D1 |
+| HiEq D1 | KNOB | ch1 cc2 | Sync D1 | — | MidEq D1 | Gain D1 |
+| MidEq D1 | KNOB | ch1 cc3 | Rate D1 | HiEq D1 | LoEq D1 | Vol D1 |
+| LoEq D1 | KNOB | ch1 cc4 | Rate D1 | MidEq D1 | Filter D1 | Vol D1 |
+| Filter D1 | KNOB | ch1 cc5 | Rate D1 | LoEq D1 | — | Crossfader |
+| Gain D1 | KNOB | ch1 cc1 | HiEq D1 | — | Vol D1 | Pfl D1 |
+| Pfl D1 | BTN | ch1 n43 | Gain D1 | — | Vol D1 | Pfl D2 |
+| Vol D1 | KNOB | ch1 cc7 | LoEq D1 | Gain D1 | Crossfader | Vol D2 |
+| **Crossfader** | KNOB | ch3 cc8 ⇄ | Filter D1 | Vol D1 / Vol D2 (active deck) | — | Filter D2 |
+| Pfl D2 | BTN | ch2 n43 | Pfl D1 | — | Vol D2 | Gain D2 |
+| Gain D2 | KNOB | ch2 cc1 | Pfl D2 | — | Vol D2 | HiEq D2 |
+| Vol D2 | KNOB | ch2 cc7 | Vol D1 | Gain D2 | Crossfader | LoEq D2 |
+| HiEq D2 | KNOB | ch2 cc2 | Gain D2 | — | MidEq D2 | Main |
+| MidEq D2 | KNOB | ch2 cc3 | Vol D2 | HiEq D2 | LoEq D2 | Main |
+| LoEq D2 | KNOB | ch2 cc4 | Vol D2 | MidEq D2 | Filter D2 | Head |
+| Filter D2 | KNOB | ch2 cc5 | Crossfader | LoEq D2 | — | Head |
+| Main | KNOB | ch3 cc1 | HiEq D2 | — | Head | Balance |
+| Balance | KNOB ⇄ | ch3 cc4 | Main | — | HeadMix | Cue D2 |
+| Head | KNOB | ch3 cc2 | LoEq D2 | Main | — | HeadMix |
+| HeadMix | KNOB ⇄ | ch3 cc5 | Head | Balance | — | Play D2 |
+| Cue D2 | BTN | ch2 n37 | Balance | — | Play D2 | Hc1 D2 |
+| Play D2 | BTN | ch2 n36 | HeadMix | Cue D2 | — | Hc1 D2 |
+| Hc1 D2 | BTN | ch2 n39 | Cue D2 | — | Play D2 | Hc2 D2 |
+| Hc2 D2 | BTN | ch2 n40 | Hc1 D2 | — | Play D2 | Hc3 D2 |
+| Hc3 D2 | BTN | ch2 n41 | Hc2 D2 | — | Play D2 | Hc4 D2 |
+| Hc4 D2 | BTN | ch2 n42 | Hc3 D2 | Sync D2 | Play D2 | Rate D2 |
+| Sync D2 | BTN | ch2 n38 | Hc4 D2 | — | Rate D2 | — |
+| Rate D2 | KNOB | ch2 cc10 | Hc4 D2 | Sync D2 | Play D2 | — |
+
+## Ergonomics
 
 | Input | Action |
 |-------|--------|
-| **B held + Left Stick** | Spatial navigation: move 1 cell immediately on fresh press or direction change, then continuously (260 ms initial delay, 130 ms repeat). Clamped at grid edges. |
-| **Left Stick alone** | Nothing — navigation is gated by holding B. |
-| **Right Stick** | Master knob turner for the focused [KNOB] only. Vertical knobs: stick **up = increase**. Horizontal knobs (Master Bal, Crossfader): stick **right = increase** (falls back to vertical inside the deadzone). Never moves the cursor. |
-| **A** | Activate the focused [BTN]: NoteOn while held, NoteOff on release — even if the cursor moved mid-press, the NoteOff still targets the original cell. |
-| **R3** (right stick click) | Reset the focused [KNOB] to its per-control default (64; Volume 100; FX1 Mix 0) and force-emit its CC. |
-| **LB / RB** | Polar-opposite mirror jump, same row: LB sends col 4→0, 3→1, 2→1; RB sends col 0→4, 1→3, 2→3. E.g. **Play D2 + LB → Play D1**, **Filter D1 + RB → Filter D2**. |
-| **LT / RT triggers** | Always-on dedicated crossfader (ch 3 CC 8), sharing the exact same latched state as grid cell Crossfader — usable from anywhere on the grid. |
+| **Left Stick** | Always-on spatial navigation: one step per fresh deflection / direction change, then continuous repeat (380 ms initial delay, 160 ms cadence) along exact graph edges; clamps at boundaries. Never turns knobs. |
+| **Right Stick** | Master knob turner: turns only the focused KNOB (stick up = increase; horizontal knobs use right/left). Latched 0..127, emitted only on integer change; value persists when you leave the node. Never moves the cursor. |
+| **R3** (stick click) | Reset the focused KNOB to its default (64; Volume = 100) and force-emit its CC. Silent on BTN nodes. |
+| **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. |
+| **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). |
+| **Y** | Instant sync on the active deck. |
+| **X** | Instant load-selected-track on the active deck. |
+| **LB / RB** | Polar-opposite mirror jump, same row: LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). |
+| **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. |
+| **D-pad ↑ / ↓** | Library browse up / down (ch2 notes 44 / 45). |
 
-Knob values **latch**: leaving a cell preserves its value, and analog CCs are
-emitted only when the integer 0..127 changes.
+## NoteOff hotcue/cue fix
 
-## Tuning (`~/.config/xbox-dj-midi/config.json`)
+Cue and hotcues 1–4 are *holdable momentaries*. The preset binds **both**
+NoteOn (`0x9n`) and NoteOff (`0x8n`) of notes 37 / 39–42 to the same
+`XboxDJ.cue` / `XboxDJ.hotcueN` key; the script's `isPress()` turns a press
+into `1` and the release into `0`, so a hotcue or cue can never stick on.
+Play / Sync / PFL / Load / Loop are press-only toggles and bind NoteOn alone.
+
+## MIDI layout (51 bindings)
+
+| Channel | Notes | CCs |
+|---------|-------|-----|
+| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
+| Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
+| Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
+
+\* dual-bound NoteOn + NoteOff.
+
+## Configuration
+
+`~/.config/xbox-dj-midi/config.json` (missing keys fall back to defaults):
 
 ```json
 {
-  "deadzone": 0.12,             // stick center gate (0..1)
-  "curve": 1.6,                 // response exponent >1 = finer near center
-  "relative_step": 0.025,       // fraction of full range per frame at full deflection
-  "nav_threshold": 0.50,        // left-stick deflection needed to navigate (B held)
-  "nav_initial_delay_ms": 260,  // pause before continuous nav stepping starts
-  "nav_repeat_ms": 130          // nav step interval once repeating
+  "deadzone": 0.12,
+  "curve": 1.6,
+  "relative_step": 0.025,
+  "nav_threshold": 0.60,
+  "nav_initial_delay_ms": 380,
+  "nav_repeat_ms": 160
 }
 ```
 
-Missing or malformed values fall back to the defaults above. Restart the bridge
-after editing.
+## Mixxx 2.5 setup
+
+1. Start Mixxx → *Preferences → Controllers*.
+2. **Load Mapping → Xbox DJ MIDI** (the preset installs to
+   `~/.mixxx/controllers/Xbox_DJ_MIDI.midi.xml`).
+3. Only then check **Enabled** for *Xbox DJ MIDI*.
+4. MIDI input device: *Xbox DJ MIDI* (ALSA Sequencer port).
 
 ## Diagnostics
 
 ```bash
-xbox-dj-midi --check-device   # one-shot report: gamepad, dongle, idle mode, ALSA ports
-xbox-dj-midi --self-test      # deterministic end-to-end test: every rule + all 45 cells
-xbox-dj-midi                  # live 2D grid dashboard (focus, gate badge, bars, last events)
-xbox-dj-midi --verbose        # plain-text MIDI stream instead of the dashboard
+xbox-dj-midi --check-device   # gamepad / dongle / ALSA port report, exits 0
+xbox-dj-midi --self-test      # 36-check synthetic run on the real ALSA port
+xbox-dj-midi --monitor        # live 2D console dashboard (q / Ctrl-C to quit)
+xbox-dj-midi --verbose        # plain-text MIDI stream instead of dashboard
 ```
 
-**Dongle idle mode:** if `--check-device` reports `1a34:f517 'Receiver Update'`
-with no gamepad, the receiver is stuck in update mode. Power-cycle it (unplug,
-wait ~5 s, replug), or press the connect/pair button. The udev rule installed
-by `install-system.sh` makes the device accessible without root.
+If the controller is unreachable, `--check-device` detects the `1a34:f517`
+dongle stuck in idle (receiver-update) mode and prints recovery steps
+(power-cycle the dongle, re-pair, check `dmesg`, reload udev rules).
 
 ## Files
 
 | Path | Purpose |
 |------|---------|
-| `src/mapper.*` | Pure-C++ 5×9 grid → MIDI translation (unit-tested) |
+| `src/mapper.*` | Pure-C++ 35-node graph → MIDI translation (unit-tested) |
 | `src/midi_out.*` | ALSA Sequencer client/port "Xbox DJ MIDI" |
 | `src/usb_probe.*` | Device/dongle diagnostics |
-| `src/self_test.cpp` | 27-check spatial self-test on the real ALSA port |
-| `src/main.cpp` | 2D grid dashboard, `--check-device`, `--verbose` |
-| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (45 bindings) |
+| `src/self_test.cpp` | 36-check spatial self-test on the real ALSA port |
+| `src/main.cpp` | 2D console dashboard, `--check-device`, `--verbose` |
+| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (51 bindings) |
 | `mixxx/Xbox_DJ_MIDI.midi.js` | Mixxx controller script |
 | `config/config.json` | Default tuning incl. nav timing |
 | `scripts/xbox-dj-start` | Run bridge + Mixxx with clean shutdown |
 | `scripts/install-system.sh` | One-time Mixxx + udev install (sudo) |
 | `scripts/verify_e2e.py` | Full closed-loop verification (ctest + ALSA capture + mapping test) |
+| `tests/test_mapper.cpp` | Mapper unit tests (graph walks, latches, mirrors, B/Y/X) |
+| `tests/test_mixxx_mapping.mjs` | Closed-loop XML+JS validation vs captured events |

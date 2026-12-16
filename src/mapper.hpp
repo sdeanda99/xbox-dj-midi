@@ -1,67 +1,77 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v2: 5x9 grid, B-gated left-stick navigation, right-stick
-// knob turning, A activates focused button, R3 resets focused knob,
-// LB/RB polar-mirror jumps, LT/RT always-on crossfader.
+// Spatial Console v3: 35-node explicit spatial graph (Mixxx LateNight layout).
+// Left stick = always-on navigator along graph edges; right stick = master
+// knob turner; A activates focused button; B/Y/X = Loop/Sync/Load on the
+// active deck; LB/RB polar-mirror jumps; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
-
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
-
 namespace xboxdj {
-
 // One MIDI message produced by the mapper.
 struct MidiEvent {
-    enum class Type : std::uint8_t { NoteOn, NoteOff, ControlChange };
-    Type type = Type::NoteOn;
-    std::uint8_t channel = 0; // 0-based MIDI channel
-    std::uint8_t data1 = 0;   // note number (buttons) or CC number
-    std::uint8_t data2 = 0;   // velocity (notes) or CC value
-    std::string describe() const;
+enum class Type : std::uint8_t { NoteOn, NoteOff, ControlChange };
+Type type = Type::NoteOn;
+std::uint8_t channel = 0; // 0-based MIDI channel
+std::uint8_t data1 = 0;   // note number (buttons) or CC number
+std::uint8_t data2 = 0;   // velocity (notes) or CC value
+std::string describe() const;
 };
 
 // Normalized controller snapshot for one poll frame.
 struct GamepadInput {
-    // Momentary buttons
-    bool a = false, b = false, x = false, y = false;
-    bool rb = false, lb = false;
-    bool start = false, back = false;
-    bool l3 = false, r3 = false;
-    bool dpad_up = false, dpad_down = false, dpad_left = false, dpad_right = false;
-    // Sticks: [-1, 1], SDL convention (up/left is negative)
-    float leftx = 0.0f, lefty = 0.0f, rightx = 0.0f, righty = 0.0f;
-    // Triggers: [0, 1]
-    float lt = 0.0f, rt = 0.0f;
+// Momentary buttons
+bool a = false, b = false, x = false, y = false;
+bool rb = false, lb = false;
+bool start = false, back = false;
+bool l3 = false, r3 = false;
+bool dpad_up = false, dpad_down = false, dpad_left = false, dpad_right = false;
+// Sticks: [-1, 1], SDL convention (up/left is negative)
+float leftx = 0.0f, lefty = 0.0f, rightx = 0.0f, righty = 0.0f;
+// Triggers: [0, 1]
+float lt = 0.0f, rt = 0.0f;
 };
 
-// One cell of the Spatial DJ Console Grid.
-struct GridCell {
-    bool knob = false;      // true = [KNOB] (CC), false = [BTN] (NoteOn/Off)
-    int channel = 0;        // 0-based MIDI channel
-    int cc = 0;             // KNOB: CC number
-    int note = 0;           // BTN: note number
-    int def = 0;            // KNOB: latched default (R3 reset target)
-    bool horizontal = false;// KNOB: +rightx axis (else -righty, stick up = increase)
-    const char* label = "";
+// The 35 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
+enum NodeId : int {
+D1_CUE = 0, D1_PLAY, D1_HC1, D1_HC2, D1_HC3, D1_HC4, D1_SYNC, D1_RATE,
+D1_EQ_HIGH, D1_EQ_MID, D1_EQ_LOW, D1_FILTER, D1_GAIN, D1_PFL, D1_VOL,
+CROSSFADER,
+D2_PFL, D2_GAIN, D2_VOL, D2_EQ_HIGH, D2_EQ_MID, D2_EQ_LOW, D2_FILTER,
+MASTER_MAIN, MASTER_BAL, MASTER_HEAD, MASTER_HMIX,
+D2_CUE, D2_PLAY, D2_HC1, D2_HC2, D2_HC3, D2_HC4, D2_SYNC, D2_RATE,
+NODE_COUNT
+};
+constexpr int kNodeCount = NODE_COUNT; // 35
+constexpr NodeId kNodeNone = static_cast<NodeId>(-1);
+
+struct Node {
+NodeId id;
+int deck;       // 1, 2, or 0 (master / crossfader)
+bool knob;      // true = [KNOB] (CC), false = [BTN] (NoteOn/Off)
+int channel;    // 0 = Deck 1, 1 = Deck 2, 2 = Master / Library
+int cc;         // KNOB: CC number
+int note;       // BTN: note number
+int def;        // KNOB: latched default (R3 reset target)
+bool horizontal;// KNOB: +rightx axis (else -righty, stick up = increase)
+NodeId up = kNodeNone, down = kNodeNone, left = kNodeNone, right = kNodeNone;
+NodeId mirror = kNodeNone; // LB/RB polar-opposite jump target
+const char* label;
 };
 
-constexpr int kGridRows = 9;
-constexpr int kGridCols = 5;
-
-// The 45-cell grid, indexed [row][col]; row 0 = top, row 8 = bottom.
-// Cursor starts at (col 2, row 8) = Crossfader. Left/right are mirror-symmetric.
-extern const GridCell kGrid[kGridRows][kGridCols];
+// The exact 35-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
+extern const Node kNodes[kNodeCount];
 
 struct MapperConfig {
-    double deadzone = 0.12;
-    double curve = 1.6;
-    double relative_step = 0.025;
-    double nav_threshold = 0.50;      // left-stick deflection that starts navigation
-    int nav_initial_delay_ms = 260;   // pause after the first navigation step
-    int nav_repeat_ms = 130;          // continuous step interval once repeating
+double deadzone = 0.12;
+double curve = 1.6;
+double relative_step = 0.025;
+double nav_threshold = 0.60;     // left-stick deflection that starts navigation
+int nav_initial_delay_ms = 380;  // pause after the first navigation step
+int nav_repeat_ms = 160;         // continuous step interval once repeating
 };
 
 // Loads the JSON config subset {deadzone, curve, relative_step, nav_threshold,
@@ -71,59 +81,72 @@ MapperConfig load_config(const std::string& path);
 
 class Mapper {
 public:
-    explicit Mapper(MapperConfig cfg = {});
+explicit Mapper(MapperConfig cfg = {});
 
-    // Processes one poll frame; returns the MIDI events to send, in order.
-    // dt_ms is real elapsed frame time (used for nav repeat + knob rate).
-    std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20);
+// Processes one poll frame; returns the MIDI events to send, in order.
+// dt_ms is real elapsed frame time (used for nav repeat + knob rate).
+std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20);
 
-    // Spatial state (HUD + self-test).
-    int cursor_col() const { return col_; }
-    int cursor_row() const { return row_; }
-    const GridCell& focused() const { return kGrid[row_][col_]; }
-    bool nav_navigating() const { return nav_active_; } // B held + stick deflected
-    bool button_active() const { return active_ch_ >= 0; } // A held on a [BTN]
-    int active_ch() const { return active_ch_; }   // channel of A-held button, -1 none
-    int active_note() const { return active_note_; } // note of A-held button
-    // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob cell.
-    int knob_value(int ch, int cc) const;
-    const MapperConfig& config() const { return cfg_; }
+// Spatial state (HUD + self-test).
+NodeId focused() const { return focused_; }
+const Node& focused_node() const { return kNodes[focused_]; }
+int active_deck() const { return active_deck_; } // 1 or 2
+bool nav_navigating() const { return nav_active_; } // stick deflected past threshold
+bool button_active() const { return hold_a_.held; } // A held on a [BTN]
+int active_ch() const { return hold_a_.held ? hold_a_.ch : -1; } // A-held button ch, -1 none
+int active_note() const { return hold_a_.note; }   // A-held button note
+bool b_held() const { return hold_b_.held; }    // Loop held (HUD indicator)
+bool y_held() const { return hold_y_.held; }    // Sync held (HUD indicator)
+bool x_held() const { return hold_x_.held; }    // Load held (HUD indicator)
+// Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
+int knob_value(int ch, int cc) const;
+const MapperConfig& config() const { return cfg_; }
 
-    void reset(); // re-latch every knob to its grid default
+void reset(); // re-latch every knob to its node default; cursor -> CROSSFADER
 
 private:
-    struct KnobState {
-        double value = 0.0; // float accumulator (0..127)
-        int sent = 0;       // last emitted integer
-    };
-
-    double shape_stick(double v) const;   // v in [-1, 1] -> [-1, 1]
-    double shape_trigger(double t) const; // t in [0, 1]  -> [0, 1]
-    void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent);
-    void move_nav(int axis, int sign); // axis 1 = col, 2 = row; sign ±1
-    static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
-
-    MapperConfig cfg_;
-
-    // Cursor.
-    int col_ = 2, row_ = 8;
-
-    // Navigation state machine (B-gated left stick).
-    bool nav_active_ = false;
-    int nav_axis_ = 0;  // 0 none, 1 horizontal, 2 vertical
-    int nav_sign_ = 0;  // -1 / +1
-    int nav_timer_ms_ = 0;
-
-    // A-button activation: remembers (ch, note) so NoteOff always replays.
-    bool prev_a_ = false;
-    int active_ch_ = -1;
-    int active_note_ = 0;
-
-    // Edge trackers for LB / RB / R3.
-    bool prev_lb_ = false, prev_rb_ = false, prev_r3_ = false;
-
-    // Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
-    std::array<KnobState, 3 * 16> knobs_{};
+struct KnobState {
+double value = 0.0; // float accumulator (0..127)
+int sent = 0;       // last emitted integer
+};
+// Momentary hold with NoteOff safety: remembers the pressed (ch, note) so
+// the falling edge always replays NoteOff there, even if state moved on.
+struct Hold {
+bool held = false;
+int ch = -1;
+int note = 0;
 };
 
+double shape_stick(double v) const;   // v in [-1, 1] -> [-1, 1]
+double shape_trigger(double t) const; // t in [0, 1]  -> [0, 1]
+void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent);
+void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>& out);
+void set_focused(NodeId n); // updates active_deck when the node belongs to a deck
+NodeId up_of(NodeId n) const;             // CROSSFADER up depends on active_deck
+NodeId neighbor(NodeId n, int axis, int sign) const; // axis 1 = x, 2 = y; sign ±1
+void move_nav(int axis, int sign);
+static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
+
+MapperConfig cfg_;
+
+// Cursor + active deck.
+NodeId focused_ = CROSSFADER;
+int active_deck_ = 1;
+
+// Navigation state machine (always-on left stick).
+bool nav_active_ = false;
+int nav_axis_ = 0;  // 0 none, 1 horizontal, 2 vertical
+int nav_sign_ = 0;  // -1 / +1
+int nav_timer_ms_ = 0;
+
+// Button holds (A on focused [BTN]; B / Y / X on the active deck).
+Hold hold_a_, hold_b_, hold_y_, hold_x_;
+bool prev_dpad_up_ = false, prev_dpad_down_ = false;
+
+// Edge trackers for A / LB / RB / R3.
+bool prev_a_ = false, prev_lb_ = false, prev_rb_ = false, prev_r3_ = false;
+
+// Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
+std::array<KnobState, 3 * 16> knobs_{};
+};
 } // namespace xboxdj

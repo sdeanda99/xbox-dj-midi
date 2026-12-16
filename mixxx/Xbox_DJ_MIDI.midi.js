@@ -1,78 +1,94 @@
-/* Xbox DJ MIDI — Spatial Console v2 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3 controller script for Mixxx 2.5.
  *
- * Receives the 5x9 grid's MIDI output from the xbox-dj-midi ALSA bridge:
- *   Deck 1  [Channel1]  ch1  notes 0x24-0x2F, CCs 0x01-0x05, 0x07, 0x0A
- *   Deck 2  [Channel2]  ch2  same layout
- *   Ch 3    [Library]   notes 0x2C/0x2D;  [Master]/[EffectRack1_EffectUnit1] CCs
+ * 35-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
+ * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
  *
- * Uses only real Mixxx Controller Scripting APIs:
- *   engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
+ * MIDI layout:
+ *   Deck 1            = ch 1: NoteOn 0x90 / NoteOff 0x80 / CC 0xB0
+ *   Deck 2            = ch 2: NoteOn 0x91 / NoteOff 0x81 / CC 0xB1
+ *   Master / Library  = ch 3: NoteOn 0x92 / CC 0xB2
+ *
+ * NoteOff fix: cue + hotcue1..4 are holdable momentaries. The XML maps BOTH
+ * NoteOn (0x9n) and NoteOff (0x8n) to the same <key>; isPress() below turns
+ * a press into 1 and a release into 0, so hotcues/cue can never stick on.
+ *
+ * Only real Mixxx 2.5 Controller Scripting APIs are used:
+ * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl.
  */
 var XboxDJ = {};
+
+// True only for a NoteOn with positive velocity (press), never a release.
+function isPress(status, value) {
+    return (status & 0xF0) === 0x90 && value > 0;
+}
 
 XboxDJ.init = function (id, debugging) {};
 
 XboxDJ.shutdown = function () {};
 
-// ---- Buttons ----------------------------------------------------------
+// ---- Deck buttons -------------------------------------------------------
 
 XboxDJ.playPause = function (channel, control, value, status, group) {
-    if (value > 0) script.toggleControl(group, "play");
+    if (isPress(status, value)) script.toggleControl(group, "play");
 };
 
 XboxDJ.cue = function (channel, control, value, status, group) {
-    engine.setValue(group, "cue_default", value > 0 ? 1 : 0);
+    // Holdable: press = 1, release = 0 (NoteOff arrives via the 0x8n binding).
+    engine.setValue(group, "cue_default", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.sync = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "beatsync", 1);
+    if (isPress(status, value)) {
+        engine.setValue(group, "beatsync", 1);
+        engine.setValue(group, "beatsync", 0);
+    }
 };
 
 XboxDJ.hotcue1 = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "hotcue_1_activate", 1);
+    engine.setValue(group, "hotcue_1_activate", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.hotcue2 = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "hotcue_2_activate", 1);
+    engine.setValue(group, "hotcue_2_activate", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.hotcue3 = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "hotcue_3_activate", 1);
+    engine.setValue(group, "hotcue_3_activate", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.hotcue4 = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "hotcue_4_activate", 1);
+    engine.setValue(group, "hotcue_4_activate", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.pfl = function (channel, control, value, status, group) {
-    if (value > 0) script.toggleControl(group, "pfl");
+    if (isPress(status, value)) script.toggleControl(group, "pfl");
 };
 
 XboxDJ.loadTrack = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "LoadSelectedTrack", 1);
+    if (isPress(status, value)) {
+        engine.setValue(group, "LoadSelectedTrack", 1);
+        engine.setValue(group, "LoadSelectedTrack", 0);
+    }
 };
 
-XboxDJ.fxRoute = function (channel, control, value, status, group) {
-    if (value > 0) script.toggleControl("[EffectRack1_EffectUnit1]", "group_" + group + "_enable");
-};
-
-XboxDJ.beatloop4 = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "beatloop_4_toggle", 1);
-};
-
-XboxDJ.rateReset = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue(group, "rate", 0.0);
+XboxDJ.beatloop = function (channel, control, value, status, group) {
+    if (isPress(status, value)) {
+        // Loop already running -> reloop/exit; otherwise start a beatloop.
+        var k = engine.getValue(group, "loop_enabled") ? "reloop_toggle" : "beatloop_activate";
+        engine.setValue(group, k, 1);
+        engine.setValue(group, k, 0);
+    }
 };
 
 XboxDJ.libraryUp = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue("[Library]", "MoveVertical", -1);
+    if (isPress(status, value)) engine.setValue("[Library]", "MoveVertical", -1);
 };
 
 XboxDJ.libraryDown = function (channel, control, value, status, group) {
-    if (value > 0) engine.setValue("[Library]", "MoveVertical", 1);
+    if (isPress(status, value)) engine.setValue("[Library]", "MoveVertical", 1);
 };
 
-// ---- Deck knobs (latched relative CCs, 0..127) ------------------------
+// ---- Deck knobs (latched relative CCs, 0..127) ---------------------------
 
 XboxDJ.pregain = function (channel, control, value, status, group) {
     engine.setParameter(group, "pregain", value / 127.0);
@@ -98,13 +114,12 @@ XboxDJ.volume = function (channel, control, value, status, group) {
     engine.setParameter(group, "volume", value / 127.0);
 };
 
-// Pitch fader: 64 = center (rate 0), spring range clamped to [-1, 1].
+// Pitch/speed: 64 = center (rate 0), spring range clamped to [-1, 1].
 XboxDJ.rate = function (channel, control, value, status, group) {
-    engine.setValue(group, "rate",
-        Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
+    engine.setValue(group, "rate", Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
 };
 
-// ---- Master / FX knobs -------------------------------------------------
+// ---- Master / Library knobs (ch 3) ---------------------------------------
 
 XboxDJ.mainGain = function (channel, control, value, status, group) {
     engine.setParameter("[Master]", "gain", value / 127.0);
@@ -114,18 +129,17 @@ XboxDJ.headGain = function (channel, control, value, status, group) {
     engine.setParameter("[Master]", "headGain", value / 127.0);
 };
 
-XboxDJ.fx1Mix = function (channel, control, value, status, group) {
-    engine.setParameter("[EffectRack1_EffectUnit1]", "mix", value / 127.0);
-};
-
-// Horizontal knob: 64 = center balance.
+// Horizontal knob: 64 = center.
 XboxDJ.masterBalance = function (channel, control, value, status, group) {
-    engine.setValue("[Master]", "balance",
-        Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
+    engine.setValue("[Master]", "balance", Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
 };
 
-// Always-on crossfader (LT/RT or grid cell 2,8): 64 = center.
+// Horizontal headphone mix knob: 64 = center.
+XboxDJ.headMix = function (channel, control, value, status, group) {
+    engine.setValue("[Master]", "headMix", Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
+};
+
+// Always-on crossfader (LT/RT or CROSSFADER node): 64 = center.
 XboxDJ.crossfader = function (channel, control, value, status, group) {
-    engine.setValue("[Master]", "crossfader",
-        Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
+    engine.setValue("[Master]", "crossfader", Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
 };

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Closed-loop E2E verification for xbox-dj-midi (Spatial Console v2).
+"""Closed-loop E2E verification for xbox-dj-midi (Spatial Console v3).
 
 Steps:
-  1. ctest unit tests (mapper v2 spatial rules).
+  1. ctest unit tests (mapper v3 35-node LateNight graph rules).
   2. xbox-dj-midi --check-device (live gamepad or 1a34:f517 dongle).
   3. xbox-dj-midi --self-test on the real ALSA port, captured live with
      aseqdump (all NoteOn/NoteOff/CC events).
-  4. Node closed-loop test: dispatch captured events through the 45-control
-     Mixxx XML table into the JS handlers; assert all 45 feature rows.
+  4. Node closed-loop test: dispatch captured events through the 51-binding
+     Mixxx XML table into the JS handlers; assert every v3 feature row,
+     including press+release for cue/hotcues and the reloop_toggle path.
 
 Exit 0 only on 100% PASS.
 """
@@ -49,7 +50,8 @@ def step_check_device():
     print("== Step 2: --check-device ==")
     r = sh([BRIDGE, "--check-device"])
     out = r.stdout + r.stderr
-    gamepad = bool(re.search(r"Xbox|Controller|Gamepad|gamepad", out, re.I))
+    m = re.search(r"SDL3 gamepads \((\d+)\)", out)
+    gamepad = bool(m and int(m.group(1)) > 0) or "Xbox 360" in out
     dongle = "1a34:f517" in out
     record("--check-device exits 0", r.returncode == 0, f"exit {r.returncode}")
     record("live gamepad or 1a34:f517 dongle detected", gamepad or dongle)
@@ -129,7 +131,7 @@ def parse_aseqdump(out):
 
 
 def step_mixxx(events):
-    print("== Step 4: Mixxx closed-loop mapping (45 controls) ==")
+    print("== Step 4: Mixxx closed-loop mapping (51 bindings) ==")
     if not events:
         record("node mapping test", False, "no captured events")
         return False

@@ -1,9 +1,11 @@
 // xbox-dj-midi: SDL3 Xbox DJ controller -> ALSA Sequencer MIDI translator for Mixxx.
-// Spatial Console v2: 5x9 grid HUD, B-gated navigation, right-stick knobs.
+// Spatial Console v3: 35-node LateNight graph HUD, always-on left-stick nav,
+// right-stick knobs, B/Y/X deck actions, LB/RB mirror jumps.
 #include "mapper.hpp"
 #include "midi_out.hpp"
 #include "usb_probe.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -15,7 +17,7 @@
 #include <vector>
 
 // Spatial-console self-test (src/self_test.cpp): deterministic synthetic input
-// covering every rule and all 45 grid controls, emitted on the real ALSA port.
+// covering every v3 rule and all 35 graph nodes, emitted on the real ALSA port.
 int run_self_test(int delay_ms, int wait_subscriber_ms);
 
 namespace {
@@ -70,7 +72,7 @@ void read_gamepad(SDL_Gamepad* gp, xboxdj::GamepadInput& in) {
     in.rt = norm_trigger(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 }
 // ---------------------------------------------------------------------------
-// Dashboard (Spatial Console v2: live 5x9 grid)
+// Dashboard (Spatial Console v3: 35-node LateNight graph)
 // ---------------------------------------------------------------------------
 struct EventLog {
     std::vector<std::string> lines; // chronological, oldest first
@@ -79,6 +81,60 @@ struct EventLog {
         if (lines.size() > 5) lines.erase(lines.begin()); // last 5
     }
 };
+
+// Visual group stacks: the four console columns of the LateNight layout.
+constexpr xboxdj::NodeId kDeck1Stack[] = {
+    xboxdj::D1_CUE, xboxdj::D1_PLAY, xboxdj::D1_HC1, xboxdj::D1_HC2,
+    xboxdj::D1_HC3, xboxdj::D1_HC4, xboxdj::D1_SYNC, xboxdj::D1_RATE};
+constexpr xboxdj::NodeId kMiddleStack[] = {
+    xboxdj::D1_EQ_HIGH, xboxdj::D1_EQ_MID, xboxdj::D1_EQ_LOW, xboxdj::D1_FILTER,
+    xboxdj::D1_GAIN, xboxdj::D1_PFL, xboxdj::D1_VOL, xboxdj::CROSSFADER,
+    xboxdj::D2_PFL, xboxdj::D2_GAIN, xboxdj::D2_VOL, xboxdj::D2_EQ_HIGH,
+    xboxdj::D2_EQ_MID, xboxdj::D2_EQ_LOW, xboxdj::D2_FILTER};
+constexpr xboxdj::NodeId kMasterStack[] = {
+    xboxdj::MASTER_MAIN, xboxdj::MASTER_BAL, xboxdj::MASTER_HEAD, xboxdj::MASTER_HMIX};
+constexpr xboxdj::NodeId kDeck2Stack[] = {
+    xboxdj::D2_CUE, xboxdj::D2_PLAY, xboxdj::D2_HC1, xboxdj::D2_HC2,
+    xboxdj::D2_HC3, xboxdj::D2_HC4, xboxdj::D2_SYNC, xboxdj::D2_RATE};
+constexpr int kStackRows = 15; // tallest group (middle column)
+
+constexpr int kChipWidth = 16; // "[" + label(10) + " " + val(3) + "]"
+// One node chip: [Label D1  64%] or [Cue D1    ●]. Exactly 16 display columns.
+void draw_chip(xboxdj::NodeId id, bool focused, const xboxdj::Mapper& mapper) {
+    const xboxdj::Node& n = xboxdj::kNodes[id];
+    char val[8];
+    if (n.knob) {
+        int pct = mapper.knob_value(n.channel, n.cc) * 100 / 127;
+        if (pct < 0) pct = 0;
+        if (pct > 127) pct = 127;
+        std::snprintf(val, sizeof(val), "%3d%%", pct);
+    } else {
+        const bool lit = mapper.button_active() &&
+                         mapper.active_ch() == n.channel &&
+                         mapper.active_note() == n.note;
+        std::snprintf(val, sizeof(val), "%3s", lit ? "\xe2\x97\x8f" : "\xe2\x97\x8b"); // ● / ○
+    }
+    if (focused) {
+        std::printf("\033[1m\033[7m\033[36m[%-10.10s %s]\033[0m", n.label, val);
+    } else {
+        std::printf("\033[90m[%-10.10s %s]\033[0m", n.label, val);
+    }
+}
+void draw_chip_slot(const xboxdj::NodeId* stack, int count, int row,
+                    const xboxdj::Mapper& mapper) {
+    if (row < count) {
+        draw_chip(stack[row], mapper.focused() == stack[row], mapper);
+    } else {
+        std::printf("%*s", kChipWidth, "");
+    }
+}
+void draw_group_header(const char* title) {
+    const int len = static_cast<int>(std::strlen(title));
+    const int pad = (kChipWidth - len) / 2;
+    std::printf("\033[1m%*s\033[0m\033[1m%s\033[0m", pad > 0 ? pad : 0, "", title);
+    const int trail = kChipWidth - pad - len;
+    if (trail > 0) std::printf("%*s", trail, "");
+}
 // Crossfader bar with a center tick at value 64.
 void draw_crossfader_bar(int value) {
     constexpr int kWidth = 32;
@@ -96,57 +152,73 @@ void draw_crossfader_bar(int value) {
     std::printf(" \033[35mRT\033[0m  \033[90mch2 CC8\033[0m %3d/127 %s\n", value,
                 value == 64 ? "(center)" : (value < 64 ? "<- Deck 1" : "Deck 2 ->"));
 }
-void draw_grid(const xboxdj::Mapper& mapper) {
-    for (int r = 0; r < xboxdj::kGridRows; ++r) {
-        for (int c = 0; c < xboxdj::kGridCols; ++c) {
-            const xboxdj::GridCell& cell = xboxdj::kGrid[r][c];
-            const bool focused = (c == mapper.cursor_col() && r == mapper.cursor_row());
-            char val[16];
-            if (cell.knob) {
-                const int pct = mapper.knob_value(cell.channel, cell.cc) * 100 / 127;
-                std::snprintf(val, sizeof(val), "%3d%%", pct);
-            } else {
-                const bool lit = mapper.button_active() &&
-                                 mapper.active_ch() == cell.channel &&
-                                 mapper.active_note() == cell.note;
-                std::snprintf(val, sizeof(val), "%3s", lit ? "\xe2\x97\x8f" : "\xe2\x97\x8b"); // ● / ○
-            }
-            if (focused) {
-                std::printf("\033[1m\033[7m\033[36m"); // bold + inverse + cyan
-                std::printf("> [\033[0m\033[1m\033[7m%-11.11s \033[0m\033[1m\033[7m%s\033[0m\033[1m\033[7m] <\033[0m",
-                            cell.label, val);
-            } else {
-                std::printf("  [\033[90m%-11.11s\033[0m %s  ", cell.label, val);
-            }
-        }
-        std::printf("\n");
+// Focused-knob value bar with a marker at the R3 default.
+void draw_value_bar(const xboxdj::Node& n, int value) {
+    constexpr int kWidth = 32;
+    const int fill = std::clamp((value * kWidth) / 127, 0, kWidth);
+    const int def_mark = std::clamp((n.def * kWidth) / 127, 0, kWidth - 1);
+    std::printf("  value ");
+    for (int i = 0; i < kWidth; ++i) {
+        if (i == fill) std::printf("\033[1m\033[36m|\033[0m");
+        else if (i == def_mark) std::printf("\033[90m|\033[0m"); // R3 default tick
+        else if (i < fill) std::printf("\033[36m\xe2\x96\x88\033[0m");
+        else std::printf("\033[90m\xe2\x96\x91\033[0m");
     }
+    std::printf("  \033[90mdefault %d\033[0m\n", n.def);
 }
 void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool gamepad_ok,
-                    const char* gamepad_name, int subscriber_count, int client, int port,
-                    bool b_held) {
+                    const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v2 -> ALSA -> Mixxx\033[0m\n");
+    // Title + active-deck badge.
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3 -> ALSA -> Mixxx\033[0m  ");
+    if (mapper.active_deck() == 1)
+        std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
+    else
+        std::printf("\033[1m\033[45m\033[37m ACTIVE DECK: D2 \033[0m");
+    std::printf("\n");
     std::printf("ALSA: \033[32mXbox DJ MIDI\033[0m (%d:%d) subs:%d   Gamepad: %s%s%s\n",
                 client, port, subscriber_count,
                 gamepad_ok ? "\033[32m" : "\033[33m", gamepad_name,
                 gamepad_ok ? "\033[0m" : " (waiting...)");
-    // Gate badge.
-    if (b_held) {
-        std::printf("\033[1m\033[32m[B HELD: NAVIGATING]\033[0m \033[90mleft stick = spatial picker\033[0m\n");
-    } else {
-        std::printf("\033[1m\033[33m[LOCKED: R-STICK TURNS KNOB]\033[0m \033[90mhold B to navigate\033[0m\n");
-    }
+    // Navigation badge (left stick is always on) + B/Y/X hold indicators.
+    std::printf("%s \033[90mleft stick = move (always on)\033[0m   ",
+                mapper.nav_navigating() ? "\033[1m\033[32m[NAV: MOVING]\033[0m"
+                                        : "\033[90m[NAV: READY]\033[0m");
+    if (mapper.button_active()) std::printf("\033[1m\033[33m[A]\033[0m ");
+    if (mapper.b_held()) std::printf("\033[1m\033[36m[B:LOOP]\033[0m ");
+    if (mapper.y_held()) std::printf("\033[1m\033[36m[Y:SYNC]\033[0m ");
+    if (mapper.x_held()) std::printf("\033[1m\033[36m[X:LOAD]\033[0m ");
+    std::printf("\n\n");
+    // Column headers.
+    std::printf("  ");
+    draw_group_header("DECK 1");
+    std::printf("\033[90m |\033[0m ");
+    draw_group_header("D1 EQ/STRIP/D2 EQ");
+    std::printf("\033[90m |\033[0m ");
+    draw_group_header("MASTER");
+    std::printf("\033[90m |\033[0m ");
+    draw_group_header("DECK 2");
     std::printf("\n");
-    draw_grid(mapper);
+    // 15 node rows: DECK 1 | middle (EQ + strips + xfade) | MASTER | DECK 2.
+    for (int row = 0; row < kStackRows; ++row) {
+        std::printf("  ");
+        draw_chip_slot(kDeck1Stack, 8, row, mapper);
+        std::printf("\033[90m |\033[0m ");
+        draw_chip_slot(kMiddleStack, kStackRows, row, mapper);
+        std::printf("\033[90m |\033[0m ");
+        draw_chip_slot(kMasterStack, 4, row, mapper);
+        std::printf("\033[90m |\033[0m ");
+        draw_chip_slot(kDeck2Stack, 8, row, mapper);
+        std::printf("\n");
+    }
     // Focused control detail bar.
     {
-        const xboxdj::GridCell& f = mapper.focused();
-        std::printf("\n\033[1mFocus:\033[0m (%d,%d) \033[1m%s\033[0m  ",
-                    mapper.cursor_col(), mapper.cursor_row(), f.label);
+        const xboxdj::Node& f = mapper.focused_node();
+        std::printf("\n\033[1mFocus:\033[0m \033[1m%s\033[0m  ", f.label);
         if (f.knob) {
-            std::printf("\033[36m[KNOB]\033[0m ch%d CC%d  latched %3d/127  \033[90mR3 resets -> %d\033[0m\n",
-                        f.channel, f.cc, mapper.knob_value(f.channel, f.cc), f.def);
+            std::printf("\033[36m[KNOB]\033[0m ch%d CC%d  latched %3d/127  \033[90mR3 resets\033[0m\n",
+                        f.channel, f.cc, mapper.knob_value(f.channel, f.cc));
+            draw_value_bar(f, mapper.knob_value(f.channel, f.cc));
         } else {
             std::printf("\033[35m[BTN]\033[0m  ch%d note %d  \033[90mA = hold %s\033[0m\n",
                         f.channel, f.note, f.label);
@@ -159,8 +231,8 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     } else {
         for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
     }
-    std::printf("\n\033[90mB+LS navigate | RS turn knob | A activate | R3 reset | "
-                "LB/RB mirror jump | LT/RT crossfader | q quit\033[0m\n");
+    std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  Y=Sync  X=Load  "
+                "LB/RB=Mirror  LT/RT=Xfade  R3=Reset  DPad=Lib  q=quit\033[0m\n");
     std::fflush(stdout);
 }
 // ---------------------------------------------------------------------------
@@ -251,7 +323,7 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
             last_draw = now;
             const char* name = gp != nullptr ? SDL_GetGamepadName(gp) : "none";
             draw_dashboard(mapper, log, gp != nullptr, name, subs,
-                           midi.client_id(), midi.port_id(), in.b);
+                           midi.client_id(), midi.port_id());
         }
         SDL_Delay(15); // ~60 fps polling -> real dt ~16-20 ms
     }
@@ -286,7 +358,7 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live 5x9 Spatial Console grid (default)\n"
+        "  --monitor              live Spatial Console v3 (35-node graph, default)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"
         "  --self-test            deterministic synthetic input -> real ALSA port\n"

@@ -1,17 +1,22 @@
-// Unit tests for the Spatial Console v2 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
+#include <optional>
+#include <queue>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 using xboxdj::GamepadInput;
 using xboxdj::Mapper;
 using xboxdj::MidiEvent;
-using xboxdj::GridCell;
-using xboxdj::kGrid;
+using xboxdj::Node;
+using xboxdj::NodeId;
+using xboxdj::kNodes;
 
 static int g_failures = 0;
 
@@ -26,21 +31,6 @@ static void feed(Mapper& m, const GamepadInput& in, int frames) {
     for (int i = 0; i < frames; ++i) m.update(in);
 }
 
-static bool has_cc(const std::vector<MidiEvent>& evs, int ch, int cc, int val) {
-    for (const auto& e : evs)
-        if (e.type == MidiEvent::Type::ControlChange && e.channel == ch &&
-            e.data1 == cc && e.data2 == val)
-            return true;
-    return false;
-}
-
-static bool has_note(const std::vector<MidiEvent>& evs, MidiEvent::Type t, int ch, int note, int vel) {
-    for (const auto& e : evs)
-        if (e.type == t && e.channel == ch && e.data1 == note && e.data2 == vel)
-            return true;
-    return false;
-}
-
 static std::vector<MidiEvent> run_col(Mapper& m, const GamepadInput& g, int frames) {
     std::vector<MidiEvent> evs;
     for (int i = 0; i < frames; ++i) {
@@ -48,6 +38,22 @@ static std::vector<MidiEvent> run_col(Mapper& m, const GamepadInput& g, int fram
         evs.insert(evs.end(), r.begin(), r.end());
     }
     return evs;
+}
+
+static bool has_note(const std::vector<MidiEvent>& evs, MidiEvent::Type t, int ch,
+                     int note, int vel) {
+    for (const auto& e : evs)
+        if (e.type == t && e.channel == ch && e.data1 == note && e.data2 == vel)
+            return true;
+    return false;
+}
+
+static int count_note(const std::vector<MidiEvent>& evs, MidiEvent::Type t, int ch,
+                      int note) {
+    int n = 0;
+    for (const auto& e : evs)
+        if (e.type == t && e.channel == ch && e.data1 == note) ++n;
+    return n;
 }
 
 static std::vector<int> cc_values(const std::vector<MidiEvent>& evs, int ch, int cc) {
@@ -58,446 +64,492 @@ static std::vector<int> cc_values(const std::vector<MidiEvent>& evs, int ch, int
     return out;
 }
 
-// Single-step navigation (fresh press each hop: B released between frames).
-static void nav_to(Mapper& m, int tc, int tr) {
-    while (m.cursor_col() != tc) {
+// Static-edge BFS: first hop toward the first node satisfying pred (or target).
+struct Hop {
+    NodeId next;
+    float lx, ly;
+};
+static std::optional<Hop> bfs_hop(NodeId from, std::function<bool(NodeId)> pred) {
+    std::unordered_set<NodeId> seen{from};
+    std::queue<std::pair<NodeId, NodeId>> q; // (node, first hop from `from`)
+    {
+        // Direct children of `from`: the first hop toward them is themselves.
+        const Node& f0 = kNodes[from];
+        if (f0.right != xboxdj::kNodeNone) q.push({f0.right, f0.right});
+        if (f0.left != xboxdj::kNodeNone) q.push({f0.left, f0.left});
+        if (f0.down != xboxdj::kNodeNone) q.push({f0.down, f0.down});
+        if (f0.up != xboxdj::kNodeNone) q.push({f0.up, f0.up}); // CROSSFADER.up static = none
+    }
+    while (!q.empty()) {
+        auto [node, first] = q.front();
+        q.pop();
+        if (seen.count(node)) continue;
+        seen.insert(node);
+        if (pred(node)) {
+            float lx = 0.0f, ly = 0.0f;
+            const Node& c = kNodes[from];
+            if (first == c.right) lx = 1.0f;
+            else if (first == c.left) lx = -1.0f;
+            else if (first == c.down) ly = 1.0f;
+            else if (first == c.up) ly = -1.0f;
+            return Hop{first, lx, ly};
+        }
+        const Node& nd = kNodes[node];
+        if (nd.right != xboxdj::kNodeNone) q.push({nd.right, first});
+        if (nd.left != xboxdj::kNodeNone) q.push({nd.left, first});
+        if (nd.down != xboxdj::kNodeNone) q.push({nd.down, first});
+        if (nd.up != xboxdj::kNodeNone) q.push({nd.up, first});
+    }
+    return std::nullopt;
+}
+
+// Walk to a target node one verified edge at a time (fresh deflection per hop).
+static bool walk_to(Mapper& m, NodeId target) {
+    for (int guard = 0; guard < 200 && m.focused() != target; ++guard) {
+        auto hop = bfs_hop(m.focused(), [target](NodeId n) { return n == target; });
+        if (!hop) return false;
         GamepadInput g;
-        g.b = true;
-        g.leftx = tc > m.cursor_col() ? 1.0f : -1.0f;
+        g.leftx = hop->lx;
+        g.lefty = hop->ly;
         feed(m, g, 1);
         feed(m, GamepadInput{}, 1);
+        if (m.focused() != hop->next) return false;
     }
-    while (m.cursor_row() != tr) {
-        GamepadInput g;
-        g.b = true;
-        g.lefty = tr > m.cursor_row() ? 1.0f : -1.0f;
-        feed(m, g, 1);
-        feed(m, GamepadInput{}, 1);
-    }
+    return m.focused() == target;
+}
+
+static void ensure_deck(Mapper& m, int d) {
+    if (m.active_deck() != d) walk_to(m, d == 1 ? xboxdj::D1_CUE : xboxdj::D2_CUE);
 }
 
 static void test_initial_state() {
     Mapper m;
-    check(m.cursor_col() == 2 && m.cursor_row() == 8, "initial cursor is (2,8) Crossfader");
-    const GridCell& f = m.focused();
-    check(std::string(f.label) == "Crossfader", "focused cell is Crossfader");
-    check(f.knob && f.channel == 2 && f.cc == 8 && f.def == 64, "Crossfader is ch2 CC8 def 64");
+    check(m.focused() == xboxdj::CROSSFADER, "initial node is CROSSFADER");
+    check(m.active_deck() == 1, "initial active deck is 1");
+    const Node& f = m.focused_node();
+    check(std::string(f.label) == "Crossfader" && f.knob && f.horizontal &&
+              f.channel == 2 && f.cc == 8 && f.def == 64,
+          "CROSSFADER is horizontal ch2 CC8 def 64");
     check(m.knob_value(2, 8) == 64, "Crossfader latched at 64");
-    check(m.knob_value(0, 7) == 100, "Volume D1 defaults to 100");
-    check(m.knob_value(2, 3) == 0, "FX1 Mix defaults to 0");
+    check(m.knob_value(0, 7) == 100 && m.knob_value(1, 7) == 100, "Volumes default 100");
+    check(m.knob_value(0, 10) == 64 && m.knob_value(2, 1) == 64, "Rate/Main default 64");
+    check(!m.nav_navigating() && !m.button_active(), "no nav / no button held at rest");
 }
 
-static void test_b_gate() {
+static void test_always_on_nav() {
     Mapper m;
-    std::vector<MidiEvent> evs;
-    {
-        GamepadInput g;
-        g.leftx = 1.0f;
-        evs = m.update(g);
-        feed(m, g, 29);
-    }
-    check(m.cursor_col() == 2 && m.cursor_row() == 8, "Left stick alone never moves cursor");
-    check(evs.empty(), "Left stick alone emits nothing");
-    {
-        GamepadInput g;
-        g.lefty = -1.0f;
-        evs = m.update(g);
-        feed(m, g, 14);
-    }
-    check(m.cursor_col() == 2 && m.cursor_row() == 8, "Left stick Y alone never moves cursor");
-    check(evs.empty(), "Left stick Y alone emits nothing");
-    {
-        GamepadInput g;
-        g.b = true;
-        g.leftx = 0.3f; // below nav_threshold 0.50
-        evs = m.update(g);
-        feed(m, g, 9);
-    }
-    check(m.cursor_col() == 2, "B held but sub-threshold deflection does not move");
-    check(evs.empty(), "Sub-threshold nav emits nothing");
+    // Left stick navigates WITHOUT holding B.
+    GamepadInput g;
+    g.leftx = 1.0f;
+    feed(m, g, 3);
+    check(m.focused() == xboxdj::D2_FILTER, "always-on: right moves Crossfader -> Filter D2");
+    feed(m, GamepadInput{}, 2);
+    // Sub-threshold deflection is ignored.
+    g = GamepadInput{};
+    g.leftx = 0.3f; // < nav_threshold 0.60
+    feed(m, g, 10);
+    check(m.focused() == xboxdj::D2_FILTER, "sub-threshold deflection ignored");
+    // Dominant axis: |x| >= |y| -> horizontal (left here: Filter D2 -> Crossfader).
+    g = GamepadInput{};
+    g.leftx = -0.8f;
+    g.lefty = -0.75f;
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::CROSSFADER, "dominant x axis: Filter D2 -> Crossfader");
+    feed(m, GamepadInput{}, 1);
+    // Release resets repeat: a fresh deflection moves immediately again.
+    g = GamepadInput{};
+    g.leftx = -1.0f;
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::D1_FILTER, "fresh press moves immediately");
+    feed(m, GamepadInput{}, 2);
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::D1_RATE, "release reset: immediate re-move");
+    // SDL y negative = up.
+    g = GamepadInput{};
+    g.lefty = -1.0f;
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::D1_SYNC, "y negative = up: Rate D1 -> Sync D1");
+    feed(m, GamepadInput{}, 1);
+    check(!m.nav_navigating(), "centered stick stops navigation");
 }
 
 static void test_nav_timing() {
     Mapper m;
+    walk_to(m, xboxdj::CROSSFADER);
+    GamepadInput g;
+    g.leftx = 1.0f;
+    // Frame 1: immediate move, timer = 380.
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::D2_FILTER, "timing: immediate first move");
+    // Frames 2..19 (360 ms): no repeat yet.
+    feed(m, g, 18);
+    check(m.focused() == xboxdj::D2_FILTER, "timing: 380 ms initial delay holds");
+    // Frame 20: first repeat.
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::MASTER_HEAD, "timing: repeat fires at 380 ms");
+    // Cadence 160 ms = 8 frames: next move at frame 28.
+    feed(m, g, 7);
+    check(m.focused() == xboxdj::MASTER_HEAD, "timing: 160 ms cadence gap");
+    feed(m, g, 1);
+    check(m.focused() == xboxdj::MASTER_HMIX, "timing: repeat every 160 ms");
+    // Keep holding: clamp at the chain's right edge (Rate D2, right = none).
+    feed(m, g, 400);
+    check(m.focused() == xboxdj::D2_RATE, "timing: right edge clamps at Rate D2");
+    feed(m, g, 20);
+    check(m.focused() == xboxdj::D2_RATE, "timing: clamped position holds");
+    // Boundary: D2_SYNC right = none stays.
+    feed(m, GamepadInput{}, 1);
+    walk_to(m, xboxdj::D2_SYNC);
+    g = GamepadInput{};
+    g.leftx = 1.0f;
+    feed(m, g, 30);
+    check(m.focused() == xboxdj::D2_SYNC, "boundary: D2_SYNC right edge stays");
+}
+
+static void test_neighbor_walks() {
+    Mapper m;
+    // Exact screenshot chain: HiEq D1 -> Gain -> Pfl D1 -> Pfl D2 -> Gain D2 ->
+    // HiEq D2 -> Main -> Balance -> Cue D2 (all right edges).
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
+    const NodeId chain[] = {xboxdj::D1_GAIN, xboxdj::D1_PFL, xboxdj::D2_PFL,
+                            xboxdj::D2_GAIN, xboxdj::D2_EQ_HIGH, xboxdj::MASTER_MAIN,
+                            xboxdj::MASTER_BAL, xboxdj::D2_CUE};
+    bool chain_ok = true;
+    for (NodeId expect : chain) {
+        GamepadInput g;
+        g.leftx = 1.0f;
+        feed(m, g, 1);
+        feed(m, GamepadInput{}, 1);
+        if (m.focused() != expect) chain_ok = false;
+    }
+    check(chain_ok, "screenshot chain walk (8 right edges)");
+    // CROSSFADER up follows the active deck.
+    ensure_deck(m, 1);
+    check(walk_to(m, xboxdj::CROSSFADER), "walk to Crossfader (deck 1)");
+    GamepadInput up;
+    up.lefty = -1.0f;
+    feed(m, up, 1);
+    check(m.focused() == xboxdj::D1_VOL, "Crossfader up -> Vol D1 when deck 1");
+    feed(m, GamepadInput{}, 1);
+    ensure_deck(m, 2);
+    check(walk_to(m, xboxdj::CROSSFADER), "walk to Crossfader (deck 2)");
+    feed(m, up, 1);
+    check(m.focused() == xboxdj::D2_VOL, "Crossfader up -> Vol D2 when deck 2");
+    // Boundary: D1_CUE up = none stays; D1_PLAY left = none stays.
+    feed(m, GamepadInput{}, 1);
+    walk_to(m, xboxdj::D1_CUE);
+    feed(m, up, 10);
+    check(m.focused() == xboxdj::D1_CUE, "boundary: D1_CUE up stays");
+    GamepadInput left;
+    left.leftx = -1.0f;
+    walk_to(m, xboxdj::D1_PLAY);
+    feed(m, left, 10);
+    check(m.focused() == xboxdj::D1_PLAY, "boundary: D1_PLAY left stays");
+}
+
+static void test_deck_tracking() {
+    Mapper m;
+    check(m.active_deck() == 1, "starts on deck 1");
+    // Landing on deck nodes updates active_deck; deck-0 nodes keep it.
+    walk_to(m, xboxdj::D1_PLAY);
+    check(m.active_deck() == 1, "D1 node keeps deck 1");
+    walk_to(m, xboxdj::D2_CUE);
+    check(m.active_deck() == 2, "D2 node sets deck 2");
+    walk_to(m, xboxdj::MASTER_MAIN);
+    check(m.active_deck() == 2, "master node keeps deck 2");
+    walk_to(m, xboxdj::CROSSFADER);
+    check(m.active_deck() == 2, "crossfader keeps deck 2");
+    walk_to(m, xboxdj::D1_VOL);
+    check(m.active_deck() == 1, "D1 node resets deck 1");
+}
+
+static void test_b_y_x() {
+    Mapper m;
+    // B / Y / X target the active deck; NoteOff replays the pressed deck.
+    ensure_deck(m, 1);
     GamepadInput g;
     g.b = true;
-    g.leftx = 1.0f;
-    feed(m, g, 1); // fresh press -> immediate move
-    check(m.cursor_col() == 3, "Fresh B+press moves 1 cell immediately");
-    feed(m, g, 12); // 260ms initial delay: 13 frames x 20ms = 260ms, no repeat yet
-    check(m.cursor_col() == 3, "No repeat during initial delay");
-    feed(m, g, 1); // frame 14: timer hits 0 -> repeat
-    check(m.cursor_col() == 4, "Continuous repeat after initial delay");
-    feed(m, g, 10);
-    check(m.cursor_col() == 4, "Column clamps at right edge");
-    // Release B, then stick alone must do nothing.
-    feed(m, GamepadInput{}, 1);
-    g.b = false;
-    feed(m, g, 20);
-    check(m.cursor_col() == 4 && m.cursor_row() == 8, "Releasing B stops nav");
-    // Direction change mid-hold moves immediately.
-    g.b = true;
-    g.leftx = 0.0f;
-    g.lefty = -1.0f;
-    feed(m, g, 1);
-    check(m.cursor_row() == 7, "Fresh press moves up 1 row");
-    g.lefty = 1.0f;
-    feed(m, g, 1);
-    check(m.cursor_row() == 8, "Direction change mid-hold moves immediately");
-    // Dominant axis: tie (|x| >= |y|) picks horizontal. At col 4 a vertical
-    // tie would clamp the row; horizontal -x must move col 4 -> 3.
-    g.leftx = -0.6f;
-    g.lefty = 0.6f;
-    feed(m, g, 1);
-    check(m.cursor_col() == 3 && m.cursor_row() == 8, "Tie deflection resolves to horizontal axis");
-    // Vertical edge clamp.
-    nav_to(m, 4, 8);
+    auto evs = run_col(m, g, 2);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 0, 46, 127), "B deck 1 -> NoteOn ch0 46");
+    // Flip deck mid-hold via LB mirror, release B: NoteOff must stay ch0.
+    walk_to(m, xboxdj::D1_CUE); // deck 1 anchor
     g = GamepadInput{};
     g.b = true;
-    g.lefty = -1.0f;
-    feed(m, g, 60);
-    check(m.cursor_row() == 0, "Row clamps at top edge");
-    g.lefty = 1.0f;
-    feed(m, g, 60);
-    check(m.cursor_row() == 8, "Row clamps at bottom edge");
+    run_col(m, g, 1);
+    g.lb = true;
+    run_col(m, g, 1); // D1_CUE deck 1 -> stays (LB only jumps deck 2 / master)
+    check(m.active_deck() == 1, "LB on deck 1 stays (B still ch0)");
+    g.lb = false;
+    g.rb = true;
+    run_col(m, g, 1); // RB mirror: D1_CUE -> D2_CUE, deck flips to 2
+    check(m.active_deck() == 2 && m.focused() == xboxdj::D2_CUE, "RB flipped deck mid-hold");
+    g.rb = false;
+    g.b = false;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOff, 0, 46) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 1, 46) == 0,
+          "B NoteOff safety: ch0 46 once, never ch1");
+    // Y / X on deck 2.
+    g = GamepadInput{};
+    g.y = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 38, 127), "Y deck 2 -> NoteOn ch1 38");
+    g = GamepadInput{};
+    g.x = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 44, 127), "X deck 2 -> NoteOn ch1 44");
+    // B on a deck-0 node targets the active deck (2 here).
+    walk_to(m, xboxdj::MASTER_MAIN);
+    g = GamepadInput{};
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 46, 127), "B on master node -> active deck ch1");
 }
 
 static void test_lb_rb_mirror() {
-    // LB: 4->0, 3->1, 2->1, 0->0, 1->1.  RB: 0->4, 1->3, 2->3, 3->3, 4->4.
-    struct Jump { int from, to; };
-    const Jump lb[] = {{4, 0}, {3, 1}, {2, 1}, {0, 0}, {1, 1}};
-    const Jump rb[] = {{0, 4}, {1, 3}, {2, 3}, {3, 3}, {4, 4}};
-    for (const Jump& j : lb) {
-        Mapper m;
-        nav_to(m, j.from, 5);
-        GamepadInput g;
-        g.lb = true;
-        const std::vector<MidiEvent> evs = m.update(g);
-        check(m.cursor_col() == j.to && m.cursor_row() == 5,
-              "LB mirror " + std::to_string(j.from) + "->" + std::to_string(j.to));
-        check(evs.empty(), "LB jump emits no MIDI");
-    }
-    for (const Jump& j : rb) {
-        Mapper m;
-        nav_to(m, j.from, 5);
-        GamepadInput g;
-        g.rb = true;
-        const std::vector<MidiEvent> evs = m.update(g);
-        check(m.cursor_col() == j.to && m.cursor_row() == 5,
-              "RB mirror " + std::to_string(j.from) + "->" + std::to_string(j.to));
-        check(evs.empty(), "RB jump emits no MIDI");
-    }
-    // Spec example: Play D2 (4,8) + LB -> Play D1 (0,8); Filter D1 (1,4) + RB -> Filter D2 (3,4).
-    {
-        Mapper m;
-        nav_to(m, 4, 8);
-        GamepadInput g;
-        g.lb = true;
-        m.update(g);
-        check(m.cursor_col() == 0 && m.cursor_row() == 8, "Play D2 + LB -> Play D1");
-    }
-    {
-        Mapper m;
-        nav_to(m, 1, 4);
-        GamepadInput g;
-        g.rb = true;
-        m.update(g);
-        check(m.cursor_col() == 3 && m.cursor_row() == 4, "Filter D1 + RB -> Filter D2");
-    }
-}
-static void test_right_stick_knobs() {
-    // Vertical knob: Gain D1 (1,0), ch0 CC1, def 64. Stick up (-righty) increases.
-    // Full deflection: shaped 1.0, step 0.025*127 = 3.175/frame -> first CC 67.
-    {
-        Mapper m;
-        nav_to(m, 1, 0);
-        GamepadInput g;
-        g.righty = -1.0f;
-        std::vector<MidiEvent> evs = run_col(m, g, 10);
-        check(has_cc(evs, 0, 1, 67), "Gain D1 up emits ch0 CC1 67");
-        check(m.knob_value(0, 1) > 64, "Gain D1 rises above default");
-        g.righty = 1.0f;
-        run_col(m, g, 19);
-        check(m.knob_value(0, 1) < 96, "Gain D1 comes back down");
-    }
-    // Horizontal knob: Master Bal (2,7), ch2 CC4, +rightx increases.
-    {
-        Mapper m;
-        nav_to(m, 2, 7);
-        GamepadInput g;
-        g.rightx = 1.0f;
-        std::vector<MidiEvent> evs = run_col(m, g, 10);
-        check(has_cc(evs, 2, 4, 67), "Master Bal right emits ch2 CC4 67");
-        check(m.knob_value(2, 4) > 64, "Master Bal rises");
-    }
-    // Horizontal fallback: |rightx| < deadzone -> use -righty.
-    {
-        Mapper m;
-        nav_to(m, 2, 8); // Crossfader
-        GamepadInput g;
-        g.rightx = 0.1f;  // deadzone 0.12
-        g.righty = -1.0f;
-        std::vector<MidiEvent> evs = run_col(m, g, 1);
-        check(has_cc(evs, 2, 8, 67), "Crossfader falls back to -righty");
-    }
-    // Both sticks in deadzone -> nothing.
-    {
-        Mapper m;
-        nav_to(m, 1, 0);
-        GamepadInput g;
-        g.rightx = 0.05f;
-        g.righty = 0.05f;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 9);
-        check(evs.empty(), "Deadzoned right stick emits nothing");
-    }
-    // Right stick never moves the cursor; silent on [BTN] cells.
-    {
-        Mapper m;
-        nav_to(m, 0, 8); // Play D1 [BTN]
-        const int c0 = m.cursor_col(), r0 = m.cursor_row();
-        GamepadInput g;
-        g.righty = -1.0f;
-        g.rightx = 1.0f;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 9);
-        check(m.cursor_col() == c0 && m.cursor_row() == r0, "Right stick never moves cursor");
-        check(evs.empty(), "Right stick on [BTN] emits nothing");
-    }
-    // Latched persistence: leaving a cell preserves its value.
-    {
-        Mapper m;
-        nav_to(m, 1, 0);
-        GamepadInput g;
-        g.righty = -1.0f;
-        run_col(m, g, 10);
-        const int v = m.knob_value(0, 1);
-        check(v > 64, "Gain D1 turned up past default");
-        nav_to(m, 3, 0); // leave the cell
-        check(m.knob_value(0, 1) == v, "Value persists after leaving cell");
-        nav_to(m, 1, 0); // return
-        g = GamepadInput{};
-        g.righty = -1.0f;
-        std::vector<MidiEvent> evs = run_col(m, g, 10);
-        check(!evs.empty() && m.knob_value(0, 1) > v, "Turning continues from latched value");
-    }
+    Mapper m;
+    // Master (deck 0): LB -> Vol D1, RB -> Vol D2.
+    check(m.focused() == xboxdj::CROSSFADER, "mirror test starts on Crossfader");
+    GamepadInput g;
+    g.lb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_VOL && m.active_deck() == 1, "LB on master -> Vol D1");
+    g = GamepadInput{};
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_VOL && m.active_deck() == 2, "RB on deck 1? no: master? -> Vol D2");
+    // Deck 2: LB jumps to the mirror; deck 1 stays under LB.
+    g = GamepadInput{};
+    g.lb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_VOL, "LB on deck 2 -> mirror Vol D1");
+    g = GamepadInput{};
+    g.lb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_VOL, "LB on deck 1 stays");
+    // Deck 1: RB jumps to the mirror; deck 2 stays under RB.
+    g = GamepadInput{};
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_VOL, "RB on deck 1 -> mirror Vol D2");
+    g = GamepadInput{};
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_VOL, "RB on deck 2 stays");
+    // Mirror is edge-triggered: holding LB does not re-jump.
+    walk_to(m, xboxdj::D2_CUE);
+    g = GamepadInput{};
+    g.lb = true;
+    run_col(m, g, 5);
+    check(m.focused() == xboxdj::D1_CUE, "LB edge jump D2_CUE -> D1_CUE");
+    g.lb = false;
+    run_col(m, g, 1);
 }
 
-static void test_a_activate() {
-    // A on Play D1 (0,8): rising edge NoteOn, release NoteOff.
-    {
-        Mapper m;
-        nav_to(m, 0, 8);
-        GamepadInput g;
-        g.a = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        check(has_note(evs, MidiEvent::Type::NoteOn, 0, 36, 127), "A on Play D1 -> NoteOn 36 ch0");
-        check(!has_note(evs, MidiEvent::Type::NoteOff, 0, 36, 0), "No NoteOff while held");
-        g.a = false;
-        evs = m.update(g);
-        check(has_note(evs, MidiEvent::Type::NoteOff, 0, 36, 0), "Release A -> NoteOff 36 ch0");
-    }
-    // A on a [KNOB] cell does nothing.
-    {
-        Mapper m;
-        nav_to(m, 1, 0); // Gain D1
-        GamepadInput g;
-        g.a = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 5);
-        check(evs.empty(), "A on [KNOB] emits nothing");
-    }
-    // NoteOff safety: cursor moves mid-press -> NoteOff still targets original cell.
-    {
-        Mapper m;
-        nav_to(m, 0, 8);
-        GamepadInput g;
-        g.a = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        check(has_note(evs, MidiEvent::Type::NoteOn, 0, 36, 127), "NoteOn before jump");
-        g.rb = true; // rising edge while A held: col 0 -> 4 (Play D2)
-        evs = m.update(g);
-        g.a = false;
-        g.rb = false;
-        std::vector<MidiEvent> rel = m.update(g);
-        int off_ch0 = 0, off_ch1 = 0;
-        for (const auto& e : rel)
-            if (e.type == MidiEvent::Type::NoteOff && e.data1 == 36) {
-                if (e.channel == 0) ++off_ch0;
-                if (e.channel == 1) ++off_ch1;
-            }
-        check(off_ch0 == 1 && off_ch1 == 0, "NoteOff safety: ch0 once, ch1 never");
-    }
-    // Re-press after release works.
-    {
-        Mapper m;
-        nav_to(m, 0, 8);
-        GamepadInput on;
-        on.a = true;
-        m.update(on);
-        GamepadInput off;
-        m.update(off);
-        std::vector<MidiEvent> evs = m.update(on);
-        check(has_note(evs, MidiEvent::Type::NoteOn, 0, 36, 127), "Second A press re-triggers");
-    }
+static void test_right_stick() {
+    Mapper m;
+    // Vertical knob: stick up (-righty) increases, latched 0..127.
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
+    GamepadInput g;
+    g.righty = -1.0f;
+    auto evs = run_col(m, g, 10);
+    auto vals = cc_values(evs, 0, 2);
+    check(!vals.empty() && vals.front() > 64, "vertical knob: up increases (CC emitted)");
+    check(m.knob_value(0, 2) == vals.back(), "latch tracks last emitted integer");
+    // Latch persists when leaving and returning to the node.
+    const int turned = m.knob_value(0, 2);
+    feed(m, GamepadInput{}, 1);
+    walk_to(m, xboxdj::D1_EQ_MID);
+    walk_to(m, xboxdj::D1_EQ_HIGH);
+    check(m.knob_value(0, 2) == turned, "latched value persists across navigation");
+    // Horizontal knob: +rightx drives it; -righty fallback inside deadzone.
+    check(walk_to(m, xboxdj::CROSSFADER), "walk to Crossfader");
+    const int x0 = m.knob_value(2, 8);
+    g = GamepadInput{};
+    g.rightx = 1.0f;
+    evs = run_col(m, g, 10);
+    check(m.knob_value(2, 8) > x0 && !cc_values(evs, 2, 8).empty(), "horizontal knob: +rightx increases");
+    const int x1 = m.knob_value(2, 8);
+    g = GamepadInput{};
+    g.rightx = 0.0f; // |rightx| < deadzone -> fall back to -righty
+    g.righty = -1.0f;
+    run_col(m, g, 10);
+    check(m.knob_value(2, 8) > x1, "horizontal knob: -righty fallback increases");
+    // Right stick NEVER moves the cursor and is silent on [BTN] nodes.
+    const NodeId f0 = m.focused();
+    g = GamepadInput{};
+    g.rightx = 1.0f;
+    g.righty = -1.0f;
+    run_col(m, g, 20);
+    check(m.focused() == f0, "right stick never moves the cursor");
+    check(walk_to(m, xboxdj::D1_CUE), "walk to Cue D1 [BTN]");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    evs = run_col(m, g, 10);
+    check(evs.empty(), "right stick on [BTN] emits nothing");
+    // Deadzone: tiny deflections emit nothing.
+    check(walk_to(m, xboxdj::D1_EQ_MID), "walk to MidEq D1");
+    g = GamepadInput{};
+    g.righty = -0.10f; // < deadzone 0.12
+    evs = run_col(m, g, 10);
+    check(evs.empty(), "deadzone gate: tiny deflection silent");
 }
 
 static void test_r3_reset() {
-    // Volume D1 (1,5): turn up, R3 -> 100.
-    {
-        Mapper m;
-        nav_to(m, 1, 5);
-        GamepadInput g;
-        g.righty = -1.0f;
-        feed(m, g, 10);
-        const int turned = m.knob_value(0, 7);
-        g = GamepadInput{};
-        g.r3 = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        check(turned != 100, "Volume turned off default first");
-        check(m.knob_value(0, 7) == 100, "R3 resets Volume D1 to 100");
-        check(has_cc(evs, 0, 7, 100), "R3 force-emits CC7 100");
-        // Second R3 while already at default: still force-emits.
-        g = GamepadInput{};
-        m.update(g); // release
-        g.r3 = true;
-        evs = m.update(g);
-        check(has_cc(evs, 0, 7, 100), "R3 at default force-emits again");
-    }
-    // FX1 Mix (2,2): default 0.
-    {
-        Mapper m;
-        nav_to(m, 2, 2);
-        GamepadInput g;
-        g.righty = -1.0f;
-        feed(m, g, 10);
-        check(m.knob_value(2, 3) != 0, "FX1 Mix turned off default");
-        g = GamepadInput{};
-        g.r3 = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        check(m.knob_value(2, 3) == 0 && has_cc(evs, 2, 3, 0), "R3 resets FX1 Mix to 0");
-    }
-    // R3 edge fires once during a hold.
-    {
-        Mapper m;
-        nav_to(m, 1, 4); // Filter D1
-        GamepadInput g;
-        g.righty = -1.0f;
-        feed(m, g, 8);
-        g = GamepadInput{};
-        g.r3 = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 4);
-        int emits = 0;
-        for (const auto& e : evs)
-            if (e.type == MidiEvent::Type::ControlChange && e.channel == 0 && e.data1 == 5)
-                ++emits;
-        check(emits == 1, "R3 edge fires exactly once in a 5-frame hold");
-        check(m.knob_value(0, 5) == 64, "R3 resets Filter D1 to 64");
-    }
-    // R3 on [BTN] does nothing.
-    {
-        Mapper m;
-        nav_to(m, 0, 8);
-        GamepadInput g;
-        g.r3 = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 3);
-        check(evs.empty(), "R3 on [BTN] emits nothing");
-    }
+    Mapper m;
+    check(walk_to(m, xboxdj::D1_VOL), "walk to Vol D1");
+    // Turn it away from the default, then R3 force-emits the default.
+    GamepadInput g;
+    g.righty = 1.0f; // down = decrease
+    run_col(m, g, 5);
+    check(m.knob_value(0, 7) < 100, "Vol D1 lowered below 100");
+    g = GamepadInput{};
+    g.r3 = true;
+    auto evs = run_col(m, g, 3); // held: edge only
+    check(m.knob_value(0, 7) == 100, "R3 resets Vol D1 to 100");
+    check(cc_values(evs, 0, 7).size() == 1 && evs[0].data2 == 100,
+          "R3 force-emits exactly one CC 100");
+    // R3 on the crossfader (def 64).
+    walk_to(m, xboxdj::CROSSFADER);
+    g = GamepadInput{};
+    g.rightx = 1.0f;
+    run_col(m, g, 10);
+    check(m.knob_value(2, 8) != 64, "crossfader moved off default");
+    g = GamepadInput{};
+    g.r3 = true;
+    evs = run_col(m, g, 1);
+    check(m.knob_value(2, 8) == 64 && has_note(evs, MidiEvent::Type::ControlChange, 2, 8, 64),
+          "R3 resets Crossfader to 64 with forced CC");
+    // R3 on a [BTN] node is a no-op.
+    walk_to(m, xboxdj::D1_CUE);
+    g = GamepadInput{};
+    g.r3 = true;
+    evs = run_col(m, g, 2);
+    check(evs.empty(), "R3 on [BTN] emits nothing");
+}
+
+static void test_a_activate() {
+    Mapper m;
+    check(walk_to(m, xboxdj::D1_PLAY), "walk to Play D1");
+    GamepadInput g;
+    g.a = true;
+    auto evs = run_col(m, g, 2);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 0, 36, 127), "A on Play D1 -> NoteOn ch0 36");
+    check(m.button_active() && m.active_ch() == 0 && m.active_note() == 36,
+          "A hold tracked for HUD");
+    // Cursor jumps mid-press (RB mirror); release replays NoteOff on ch0.
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_PLAY, "RB mirror mid-press -> Play D2");
+    g.a = false;
+    g.rb = false;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOff, 0, 36) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 1, 36) == 0,
+          "A NoteOff safety: original (ch, note) always");
+    check(!m.button_active(), "button released");
+    // A on a [KNOB] node does nothing.
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
+    g = GamepadInput{};
+    g.a = true;
+    evs = run_col(m, g, 2);
+    check(evs.empty(), "A on [KNOB] emits nothing");
+}
+
+static void test_dpad() {
+    Mapper m;
+    GamepadInput g;
+    g.dpad_up = true;
+    auto evs = run_col(m, g, 5); // held: edge only
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 44) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 2, 44) == 1,
+          "D-pad up: single library-up tap on ch2 44");
+    g = GamepadInput{};
+    g.dpad_down = true;
+    evs = run_col(m, g, 5);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 45) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 2, 45) == 1,
+          "D-pad down: single library-down tap on ch2 45");
 }
 
 static void test_lt_rt_crossfader() {
-    Mapper m; // cursor starts (2,8) Crossfader
-    // R3 resets to 64 and force-emits.
-    {
-        GamepadInput g;
-        g.r3 = true;
-        std::vector<MidiEvent> evs = m.update(g);
-        check(has_cc(evs, 2, 8, 64), "R3 on Crossfader emits CC8 64");
-    }
-    // LT pulls below 64, latches on release.
-    int lt_first = -1;
-    {
-        GamepadInput g;
-        g.lt = 1.0f;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 9);
-        for (const auto& e : evs)
-            if (e.type == MidiEvent::Type::ControlChange && e.channel == 2 && e.data1 == 8 && lt_first < 0)
-                lt_first = e.data2;
-        g = GamepadInput{};
-        m.update(g); // release
-        const int latched = m.knob_value(2, 8);
-        check(lt_first > 0 && lt_first < 64, "LT first emitted value below 64");
-        check(latched == lt_first || latched < 64, "Crossfader latches below 64 after release");
-    }
-    // RT pulls back up past the latched value.
-    {
-        const int latched = m.knob_value(2, 8);
-        GamepadInput g;
-        g.rt = 1.0f;
-        std::vector<MidiEvent> evs = run_col(m, g, 20);
-        const auto vals = cc_values(evs, 2, 8);
-        check(!vals.empty() && vals.back() > latched, "RT rises past latched value");
-    }
-    // Always-on from elsewhere; state shared with cell (2,8).
-    {
-        nav_to(m, 0, 0);
-        const int latched = m.knob_value(2, 8);
-        GamepadInput g;
-        g.lt = 1.0f;
-        std::vector<MidiEvent> evs = m.update(g);
-        feed(m, g, 9);
-        check(!evs.empty(), "LT emits while cursor is elsewhere");
-        check(m.knob_value(2, 8) < latched, "Crossfader state shared with cell (2,8)");
-    }
+    Mapper m;
+    // Triggers work from any node and share the CROSSFADER node's latch.
+    check(walk_to(m, xboxdj::D1_CUE), "walk to Cue D1");
+    const int l0 = m.knob_value(2, 8);
+    GamepadInput g;
+    g.lt = 1.0f;
+    auto evs = run_col(m, g, 10);
+    check(!cc_values(evs, 2, 8).empty() && m.knob_value(2, 8) < l0, "LT lowers crossfader");
+    g = GamepadInput{};
+    g.rt = 1.0f;
+    evs = run_col(m, g, 20);
+    check(m.knob_value(2, 8) > l0 - 32, "RT raises crossfader back up");
+    const int latched = m.knob_value(2, 8);
+    // The CROSSFADER node reads the exact same latch.
+    check(walk_to(m, xboxdj::CROSSFADER), "walk to Crossfader");
+    check(m.knob_value(2, 8) == latched, "crossfader state shared with node");
+    // Trigger deadzone: tiny pull is silent.
+    g = GamepadInput{};
+    g.lt = 0.10f; // < deadzone 0.12
+    evs = run_col(m, g, 10);
+    check(evs.empty(), "trigger deadzone silent");
 }
 
 static void test_json_config() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "xbox-dj-midi-test-cfg";
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "xbox-dj-midi-test-cfg";
     std::filesystem::create_directories(dir);
     const std::filesystem::path p = dir / "config.json";
     {
         std::FILE* f = std::fopen(p.c_str(), "wb");
         std::fputs("{\"deadzone\": 0.2, \"curve\": 2.0, \"relative_step\": 0.05, "
-                   "\"nav_threshold\": 0.6, \"nav_initial_delay_ms\": 300, \"nav_repeat_ms\": 100}", f);
+                   "\"nav_threshold\": 0.7, \"nav_initial_delay_ms\": 300, "
+                   "\"nav_repeat_ms\": 100}",
+                  f);
         std::fclose(f);
         xboxdj::MapperConfig c = xboxdj::load_config(p.string());
         check(std::fabs(c.deadzone - 0.2) < 1e-9, "JSON deadzone");
         check(std::fabs(c.curve - 2.0) < 1e-9, "JSON curve");
         check(std::fabs(c.relative_step - 0.05) < 1e-9, "JSON relative_step");
-        check(std::fabs(c.nav_threshold - 0.6) < 1e-9, "JSON nav_threshold");
+        check(std::fabs(c.nav_threshold - 0.7) < 1e-9, "JSON nav_threshold");
         check(c.nav_initial_delay_ms == 300, "JSON nav_initial_delay_ms");
         check(c.nav_repeat_ms == 100, "JSON nav_repeat_ms");
     }
-    { // Missing file -> defaults.
+    { // Missing file -> v3 defaults.
         xboxdj::MapperConfig c = xboxdj::load_config((dir / "nope.json").string());
         check(std::fabs(c.deadzone - 0.12) < 1e-9 && std::fabs(c.curve - 1.6) < 1e-9 &&
-                  std::fabs(c.relative_step - 0.025) < 1e-9, "Missing file falls back to defaults");
-        check(std::fabs(c.nav_threshold - 0.50) < 1e-9 && c.nav_initial_delay_ms == 260 &&
-                  c.nav_repeat_ms == 130, "Nav defaults");
+                  std::fabs(c.relative_step - 0.025) < 1e-9,
+              "Missing file falls back to defaults");
+        check(std::fabs(c.nav_threshold - 0.60) < 1e-9 && c.nav_initial_delay_ms == 380 &&
+                  c.nav_repeat_ms == 160,
+              "v3 nav defaults 0.60 / 380 / 160");
     }
     { // Out-of-range values -> defaults.
         std::FILE* f = std::fopen(p.c_str(), "wb");
-        std::fputs("{\"deadzone\": 5.0, \"nav_threshold\": -1}", f);
+        std::fputs("{\"deadzone\": 5.0, \"nav_threshold\": -1, \"nav_repeat_ms\": 0}", f);
         std::fclose(f);
         xboxdj::MapperConfig c = xboxdj::load_config(p.string());
         check(std::fabs(c.deadzone - 0.12) < 1e-9, "Out-of-range deadzone rejected");
-        check(std::fabs(c.nav_threshold - 0.50) < 1e-9, "Out-of-range nav_threshold rejected");
+        check(std::fabs(c.nav_threshold - 0.60) < 1e-9, "Out-of-range nav_threshold rejected");
+        check(c.nav_repeat_ms == 160, "Out-of-range nav_repeat_ms rejected");
     }
     std::filesystem::remove_all(dir);
 }
 
 int main() {
-    std::printf("Spatial Console v2 mapper tests\n");
+    std::printf("Spatial Console v3 mapper tests\n");
     test_initial_state();
-    test_b_gate();
+    test_always_on_nav();
     test_nav_timing();
+    test_neighbor_walks();
+    test_deck_tracking();
+    test_b_y_x();
     test_lb_rb_mirror();
-    test_right_stick_knobs();
-    test_a_activate();
+    test_right_stick();
     test_r3_reset();
+    test_a_activate();
+    test_dpad();
     test_lt_rt_crossfader();
     test_json_config();
     if (g_failures == 0) {
