@@ -1,0 +1,9 @@
+build/
+*.o
+*.a
+__pycache__/
+*.pyc
+*.log
+*.pid
+.vscode/
+.idea/

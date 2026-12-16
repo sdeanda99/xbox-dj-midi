@@ -1,0 +1,61 @@
+// ALSA Sequencer MIDI output: client + port named "Xbox DJ MIDI".
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct _snd_seq; // opaque
+typedef struct _snd_seq snd_seq_t;
+
+namespace xboxdj {
+
+struct SeqPortInfo {
+    int client = -1;
+    int port = -1;
+    std::string name;
+    bool readable = false; // port can be subscribed for reading (SND_SEQ_PORT_CAP_SUBS_READ)
+};
+
+class MidiOut {
+public:
+    MidiOut() = default;
+    ~MidiOut();
+    MidiOut(const MidiOut&) = delete;
+    MidiOut& operator=(const MidiOut&) = delete;
+
+    // Opens the sequencer client and the "Xbox DJ MIDI" output port.
+    // On failure returns false and fills `err`.
+    bool open(std::string& err);
+    void close();
+
+    void send_note_on(std::uint8_t channel, std::uint8_t note, std::uint8_t velocity);
+    void send_note_off(std::uint8_t channel, std::uint8_t note, std::uint8_t velocity);
+    void send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value);
+
+    // Number of ports currently subscribed to read from our output port.
+    int subscriber_count() const;
+    // Same, for an arbitrary port (opens a transient handle; used by --check-device).
+    static int count_subscribers(int client, int port);
+
+    // Enumerates all sequencer ports system-wide (transient handle).
+    static std::vector<SeqPortInfo> list_ports();
+
+    int client_id() const { return client_; }
+    int port_id() const { return port_; }
+    bool is_open() const { return seq_ != nullptr; }
+
+    std::uint64_t events_sent() const { return events_sent_; }
+    std::uint64_t send_errors() const { return send_errors_; }
+
+private:
+    void emit(std::uint8_t event_type, std::uint8_t channel, std::uint8_t a, std::uint8_t b);
+
+    snd_seq_t* seq_ = nullptr;
+    int client_ = -1;
+    int port_ = -1;
+    std::uint64_t events_sent_ = 0;
+    std::uint64_t send_errors_ = 0;
+};
+
+} // namespace xboxdj

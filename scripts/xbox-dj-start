@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# xbox-dj-start — Xbox DJ MIDI bridge + Mixxx, one command.
+#
+# 1. A background launcher polls `aconnect -l` until the bridge's ALSA port
+#    ('Xbox DJ MIDI') appears, then starts Mixxx, logging to
+#    /tmp/xbox-dj-mixxx.log.
+# 2. xbox-dj-midi --monitor runs in the FOREGROUND so q / Ctrl-C work on
+#    the tty.
+# 3. When the bridge exits (q, Ctrl-C, or crash), Mixxx is terminated
+#    cleanly (TERM, then KILL after 5 s).
+set -u
+
+MIXXX_LOG=/tmp/xbox-dj-mixxx.log
+PIDFILE="/tmp/xbox-dj-mixxx-$$.pid"
+
+cleanup() {
+    local pid=""
+    [[ -f "$PIDFILE" ]] && pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+        echo "Stopping Mixxx (pid $pid)..."
+        kill -TERM "$pid" 2>/dev/null || true
+        for _ in $(seq 1 50); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE"
+}
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap cleanup EXIT
+
+launcher() {
+    for _ in $(seq 1 300); do
+        if aconnect -l 2>/dev/null | grep -q "Xbox DJ MIDI"; then
+            echo "ALSA port ready — launching Mixxx (log: $MIXXX_LOG)"
+            mixxx > "$MIXXX_LOG" 2>&1 &
+            echo "$!" > "$PIDFILE"
+            wait "$!"
+            exit 0
+        fi
+        sleep 0.1
+    done
+    echo "error: 'Xbox DJ MIDI' ALSA port did not appear within 30 s" >&2
+    exit 1
+}
+
+command -v xbox-dj-midi >/dev/null 2>&1 || {
+    echo "error: xbox-dj-midi not found in PATH" >&2
+    exit 1
+}
+command -v mixxx >/dev/null 2>&1 || echo "warning: mixxx not found in PATH" >&2
+
+launcher &
+LAUNCHER_PID=$!
+
+echo "One-time in Mixxx: Preferences -> Controllers -> Load Mapping 'Xbox DJ MIDI', then check Enabled."
+echo "Running xbox-dj-midi --monitor (press q or Ctrl-C to stop; Mixxx stops with it)..."
+xbox-dj-midi --monitor
+BRIDGE_RC=$?
+
+# Bridge is gone: stop the launcher subshell; the EXIT trap kills Mixxx.
+kill -TERM "$LAUNCHER_PID" 2>/dev/null || true
+wait "$LAUNCHER_PID" 2>/dev/null || true
+exit "$BRIDGE_RC"

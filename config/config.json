@@ -1,0 +1,5 @@
+{
+  "deadzone": 0.12,
+  "curve": 1.6,
+  "relative_step": 0.025
+}
