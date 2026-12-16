@@ -1,31 +1,40 @@
 #!/usr/bin/env bash
-# xbox-dj-start — Xbox DJ MIDI bridge + Mixxx, one command.
+# xbox-dj-start — Xbox DJ MIDI bridge + HUD overlay + Mixxx, one command.
 #
-# 1. A background launcher polls `aconnect -l` until the bridge's ALSA port
+# 1. xbox-dj-hud (if installed) starts as a click-through Wayland overlay.
+# 2. A background launcher polls `aconnect -l` until the bridge's ALSA port
 #    ('Xbox DJ MIDI') appears, then starts Mixxx, logging to
 #    /tmp/xbox-dj-mixxx.log.
-# 2. xbox-dj-midi --monitor runs in the FOREGROUND so q / Ctrl-C work on
+# 3. xbox-dj-midi --monitor runs in the FOREGROUND so q / Ctrl-C work on
 #    the tty.
-# 3. When the bridge exits (q, Ctrl-C, or crash), Mixxx is terminated
-#    cleanly (TERM, then KILL after 5 s).
+# 4. When the bridge exits (q, Ctrl-C, or crash), Mixxx and the HUD are
+#    terminated cleanly (TERM, then KILL after 5 s).
 set -u
 
 MIXXX_LOG=/tmp/xbox-dj-mixxx.log
+HUD_LOG=/tmp/xbox-dj-hud.log
 PIDFILE="/tmp/xbox-dj-mixxx-$$.pid"
+HUD_PIDFILE="/tmp/xbox-dj-hud-$$.pid"
+
+stop_pid() {
+    local name="$1" pid="$2"
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 0
+    echo "Stopping $name (pid $pid)..."
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+}
 
 cleanup() {
-    local pid=""
+    local pid="" hud_pid=""
     [[ -f "$PIDFILE" ]] && pid="$(cat "$PIDFILE" 2>/dev/null || true)"
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-        echo "Stopping Mixxx (pid $pid)..."
-        kill -TERM "$pid" 2>/dev/null || true
-        for _ in $(seq 1 50); do
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 0.1
-        done
-        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
-    fi
-    rm -f "$PIDFILE"
+    [[ -f "$HUD_PIDFILE" ]] && hud_pid="$(cat "$HUD_PIDFILE" 2>/dev/null || true)"
+    stop_pid "Mixxx" "$pid"
+    stop_pid "xbox-dj-hud" "$hud_pid"
+    rm -f "$PIDFILE" "$HUD_PIDFILE"
 }
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -51,6 +60,14 @@ command -v xbox-dj-midi >/dev/null 2>&1 || {
     exit 1
 }
 command -v mixxx >/dev/null 2>&1 || echo "warning: mixxx not found in PATH" >&2
+
+if command -v xbox-dj-hud >/dev/null 2>&1; then
+    xbox-dj-hud > "$HUD_LOG" 2>&1 &
+    echo "$!" > "$HUD_PIDFILE"
+    echo "HUD overlay started (pid $!, log: $HUD_LOG)"
+else
+    echo "note: xbox-dj-hud not found in PATH — skipping HUD overlay"
+fi
 
 launcher &
 LAUNCHER_PID=$!

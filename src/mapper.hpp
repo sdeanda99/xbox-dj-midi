@@ -1,5 +1,5 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.1: 35-node explicit spatial graph (Mixxx LateNight layout).
+// Spatial Console v3.2: 37-node explicit spatial graph (Mixxx LateNight layout).
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner; A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
@@ -38,7 +38,7 @@ float leftx = 0.0f, lefty = 0.0f, rightx = 0.0f, righty = 0.0f;
 float lt = 0.0f, rt = 0.0f;
 };
 
-// The 35 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
+// The 37 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
 enum NodeId : int {
 D1_CUE = 0, D1_PLAY, D1_HC1, D1_HC2, D1_HC3, D1_HC4, D1_SYNC, D1_RATE,
 D1_EQ_HIGH, D1_EQ_MID, D1_EQ_LOW, D1_FILTER, D1_GAIN, D1_PFL, D1_VOL,
@@ -46,9 +46,10 @@ CROSSFADER,
 D2_PFL, D2_GAIN, D2_VOL, D2_EQ_HIGH, D2_EQ_MID, D2_EQ_LOW, D2_FILTER,
 MASTER_MAIN, MASTER_BAL, MASTER_HEAD, MASTER_HMIX,
 D2_CUE, D2_PLAY, D2_HC1, D2_HC2, D2_HC3, D2_HC4, D2_SYNC, D2_RATE,
+D1_START, D2_START,
 NODE_COUNT
 };
-constexpr int kNodeCount = NODE_COUNT; // 35
+constexpr int kNodeCount = NODE_COUNT; // 37
 constexpr NodeId kNodeNone = static_cast<NodeId>(-1);
 
 struct Node {
@@ -65,7 +66,7 @@ NodeId mirror = kNodeNone; // LB/RB polar-opposite jump target
 const char* label;
 };
 
-// The exact 35-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
+// The exact 37-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
 extern const Node kNodes[kNodeCount];
 
 struct MapperConfig {
@@ -104,6 +105,10 @@ bool x_held() const { return x_held_; }         // X held (loop-size mode HUD)
 // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
 int knob_value(int ch, int cc) const;
 const MapperConfig& config() const { return cfg_; }
+// Neighbor queries (HUD compass / UDP broadcast): axis 1 = x, 2 = y;
+// sign -1 = up/left, +1 = down/right. CROSSFADER up follows active_deck.
+NodeId up_of(NodeId n) const;
+NodeId neighbor(NodeId n, int axis, int sign) const;
 
 void reset(); // re-latch every knob to its node default; cursor -> CROSSFADER
 
@@ -126,8 +131,6 @@ void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& s
 void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>& out);
 void emit_loop_size(std::vector<MidiEvent>& out, int sign); // -1 double, +1 halve
 void set_focused(NodeId n); // updates active_deck when the node belongs to a deck
-NodeId up_of(NodeId n) const;             // CROSSFADER up depends on active_deck
-NodeId neighbor(NodeId n, int axis, int sign) const; // axis 1 = x, 2 = y; sign ±1
 void move_nav(int axis, int sign);
 static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
 

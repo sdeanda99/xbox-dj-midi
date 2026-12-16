@@ -1,4 +1,4 @@
-// Spatial Console v3.1 self-test: every rule and all 35 graph nodes, driven by
+// Spatial Console v3.2 self-test: every rule and all 37 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
@@ -244,6 +244,47 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             mapper.focused() == xboxdj::D2_VOL, "focused=" + label_of(mapper.focused()));
     }
 
+    // --- P2b: v3.2 Start/Rew transport node wiring (both decks) ---
+    {
+        // Deck 1: CUE right -> START; START up -> CUE, right -> HC1, left -> START.
+        walk_to(xboxdj::D1_CUE);
+        nav(1.0f, 0.0f); // -> D1_START
+        const bool s1 = mapper.focused() == xboxdj::D1_START;
+        nav(0.0f, -1.0f); // up -> D1_CUE
+        const bool u1 = mapper.focused() == xboxdj::D1_CUE;
+        nav(1.0f, 0.0f); // right -> D1_START
+        nav(1.0f, 0.0f); // right -> D1_HC1
+        const bool r1 = mapper.focused() == xboxdj::D1_HC1;
+        nav(-1.0f, 0.0f); // left -> D1_START
+        const bool l1 = mapper.focused() == xboxdj::D1_START;
+        // Deck 2: same wiring around D2_START.
+        walk_to(xboxdj::D2_START);
+        const bool s2 = mapper.focused() == xboxdj::D2_START;
+        nav(0.0f, -1.0f); // up -> D2_CUE
+        const bool u2 = mapper.focused() == xboxdj::D2_CUE;
+        nav(1.0f, 0.0f); // right -> D2_START
+        nav(1.0f, 0.0f); // right -> D2_HC1
+        const bool r2 = mapper.focused() == xboxdj::D2_HC1;
+        nav(-1.0f, 0.0f); // left -> D2_START
+        const bool l2 = mapper.focused() == xboxdj::D2_START;
+        bool wiring = true;
+        std::string wnote;
+        for (auto [ok, what] : {std::pair{s1, "D1_START right of CUE"},
+                                std::pair{u1, "D1_START up -> CUE"},
+                                std::pair{r1, "D1_START right -> HC1"},
+                                std::pair{l1, "D1_START left -> START"},
+                                std::pair{s2, "D2_START reachable"},
+                                std::pair{u2, "D2_START up -> CUE"},
+                                std::pair{r2, "D2_START right -> HC1"},
+                                std::pair{l2, "D2_START left -> START"}}) {
+            if (!ok && wnote.empty()) wnote = what;
+            wiring = wiring && ok;
+        }
+        add("P2b Start/Rew node wiring", "START neighbours exact on D1+D2", wiring,
+            wnote.empty() ? "8/8 edges exact" : wnote);
+        walk_to(xboxdj::D2_VOL); // restore P3's starting position
+    }
+
     // --- P3: hold repeat timing (380 ms initial, 160 ms cadence) + clamp ---
     {
         nav(0.0f, 1.0f); // Vol D2 down -> Crossfader
@@ -460,7 +501,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         idle(1);
     }
 
-    // --- P6: visit all 35 nodes: turn every KNOB, press every BTN ---
+    // --- P6: visit all 37 nodes: turn every KNOB, press every BTN ---
     {
         std::vector<bool> visited(xboxdj::kNodeCount, false);
         visited[mapper.focused()] = true;
@@ -549,7 +590,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             const xboxdj::Node& n = xboxdj::kNodes[i];
             if (n.knob && mapper.knob_value(n.channel, n.cc) == n.def) latches_moved = false;
         }
-        add("P6 sweep all 35 nodes", "35 visited, 19 unique CCs, latches moved",
+        add("P6 sweep all 37 nodes", "37 visited, 19 unique CCs, latches moved",
             sweep_ok && visited_count == xboxdj::kNodeCount && cc_pairs.size() == 19 &&
                 latches_moved,
             "visited=" + std::to_string(visited_count) + " cc_pairs=" +
@@ -731,10 +772,11 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 note_pairs.insert(e.channel * 16 + e.data1);
         }
         // 19 knob CCs; notes: ch0 = 8 node buttons + Load 44 + Loop 46 + loop-size
-        // 48/49 = 12, ch1 = 8 node buttons + Loop 46 + loop-size 48/49 = 11, plus
-        // library 44/45 on ch2 = 2 -> 25 unique (ch, note) pairs.
-        add("P12 unique MIDI pairs", "19 CC pairs, 25 note pairs",
-        cc_pairs.size() == 19 && note_pairs.size() == 25,
+        // 48/49 + Start 50 = 13, ch1 = 8 node buttons + Loop 46 + loop-size
+        // 48/49 + Start 50 = 12, plus library 44/45 on ch2 = 2 -> 27 unique
+        // (ch, note) pairs.
+        add("P12 unique MIDI pairs", "19 CC pairs, 27 note pairs",
+        cc_pairs.size() == 19 && note_pairs.size() == 27,
             "cc=" + std::to_string(cc_pairs.size()) + " notes=" +
                 std::to_string(note_pairs.size()));
         add("P12 graph walks intact", "every BFS step landed exactly", walk_ok,

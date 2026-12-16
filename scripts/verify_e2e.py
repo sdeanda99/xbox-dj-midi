@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Closed-loop E2E verification for xbox-dj-midi (Spatial Console v3).
+"""Closed-loop E2E verification for xbox-dj-midi (Spatial Console v3.2).
 
 Steps:
-  1. ctest unit tests (mapper v3 35-node LateNight graph rules).
+  1. ctest unit tests (mapper v3.2 37-node LateNight graph rules).
   2. xbox-dj-midi --check-device (live gamepad or 1a34:f517 dongle).
   3. xbox-dj-midi --self-test on the real ALSA port, captured live with
      aseqdump (all NoteOn/NoteOff/CC events).
-  4. Node closed-loop test: dispatch captured events through the 55-binding
-     Mixxx XML table into the JS handlers; assert every v3 feature row,
-     including press+release for cue/hotcues and the reloop_toggle path.
+  4. Node closed-loop test: dispatch captured events through the 57-binding
+     Mixxx XML table into the JS handlers; assert every v3.2 feature row,
+     including press+release for cue/hotcues, the reloop_toggle path, and
+     the Start/Rew transport pulse.
 
 Exit 0 only on 100% PASS.
 """
@@ -131,7 +132,7 @@ def parse_aseqdump(out):
 
 
 def step_mixxx(events):
-    print("== Step 4: Mixxx closed-loop mapping (55 bindings) ==")
+    print("== Step 4: Mixxx closed-loop mapping (57 bindings) ==")
     if not events:
         record("node mapping test", False, "no captured events")
         return False

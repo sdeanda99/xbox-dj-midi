@@ -1,9 +1,9 @@
 // Closed-loop validation: Xbox DJ MIDI XML mapping + JS handlers vs captured
 // live ALSA MIDI events (from `aseqdump -p "Xbox DJ MIDI:Xbox DJ MIDI"`).
 //
-// Spatial Console v3.1: 55 bindings (cue + hotcue1..4 dual-bound to NoteOn AND
-// NoteOff; loop double/halve 0x30/0x31 per deck) across ch1/ch2/ch3, matching
-// the 35-node LateNight graph.
+// Spatial Console v3.2: 57 bindings (cue + hotcue1..4 dual-bound to NoteOn AND
+// NoteOff; loop double/halve 0x30/0x31; Start/Rew 0x32 per deck) across
+// ch1/ch2/ch3, matching the 37-node LateNight graph.
 //
 // Usage: node test_mixxx_mapping.mjs [events.json]   (JSON on stdin if no arg)
 // JSON:  {"events": [{"status": 144, "data1": 36, "data2": 127}, ...]}
@@ -51,7 +51,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("55 <control> entries", controls.length === 55, `found ${controls.length}`);
+check("57 <control> entries", controls.length === 57, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -59,9 +59,9 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-// Per deck: 7 press notes + 5 holdables x 2 statuses + 7 CCs = 26 entries.
+// Per deck: 8 press notes + 5 holdables x 2 statuses + 7 CCs = 27 entries.
 const deckRows = (g, sOn, sOff, sCc) => [
-    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31"].map((m) => [g, sOn, m]),
+    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32"].map((m) => [g, sOn, m]),
     ...["0x25", "0x27", "0x28", "0x29", "0x2A"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
     ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A"].map((m) => [g, sCc, m]),
 ];
@@ -74,7 +74,7 @@ const EXPECTED = [
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.1 spec exactly (55 rows)",
+check("routing table matches v3.2 spec exactly (57 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -110,10 +110,10 @@ vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
 const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "hotcue4",
-    "pfl", "loadTrack", "beatloop", "loopDouble", "loopHalve", "libraryUp", "libraryDown",
-    "pregain", "eqHigh", "eqMid", "eqLow", "filter", "volume", "rate", "mainGain",
-    "headGain", "masterBalance", "headMix", "crossfader"];
-check("var XboxDJ defined with all 26 handlers",
+    "pfl", "loadTrack", "beatloop", "loopDouble", "loopHalve", "startTrack",
+    "libraryUp", "libraryDown", "pregain", "eqHigh", "eqMid", "eqLow", "filter",
+    "volume", "rate", "mainGain", "headGain", "masterBalance", "headMix", "crossfader"];
+check("var XboxDJ defined with all 27 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -186,6 +186,11 @@ for (const [group, label] of DECKS) {
     FEATURES.push([`${label} Loop Halve`,
         anyCall(F("setValue", group, "loop_halve", (v) => v === 1))
         && anyCall(F("setValue", group, "loop_halve", (v) => v === 0))]);
+    // v3.2 Start/Rew transport node (note 0x32): the self-test sweep presses
+    // every BTN node, so both decks emit the start pulse.
+    FEATURES.push([`${label} Start pulse`,
+        anyCall(F("setValue", group, "start", (v) => v === 1))
+        && anyCall(F("setValue", group, "start", (v) => v === 0))]);
     // Knobs (latched relative CC sweeps)
     FEATURES.push([`${label} Gain`, sweepOK(ccVals("setParameter", group, "pregain"))]);
     for (const [fn, param] of Object.entries(EQ_P))

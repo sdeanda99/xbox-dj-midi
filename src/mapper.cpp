@@ -8,15 +8,15 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3.1: 35-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.2: 37-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
 const Node kNodes[kNodeCount] = {
 // ---- DECK 1 ----
-{D1_CUE,     1, false, 0, 0,  37, 0,   false, kNodeNone, D1_PLAY,   kNodeNone, D1_HC1,      D2_CUE,     "Cue D1"},
-{D1_PLAY,    1, false, 0, 0,  36, 0,   false, D1_CUE,    kNodeNone, kNodeNone, D1_HC1,      D2_PLAY,    "Play D1"},
-{D1_HC1,     1, false, 0, 0,  39, 0,   false, kNodeNone, D1_PLAY,   D1_CUE,    D1_HC2,      D2_HC1,     "Hc1 D1"},
+{D1_CUE,     1, false, 0, 0,  37, 0,   false, kNodeNone, D1_PLAY,   kNodeNone, D1_START,    D2_CUE,     "Cue D1"},
+{D1_PLAY,    1, false, 0, 0,  36, 0,   false, D1_CUE,    kNodeNone, kNodeNone, D1_START,    D2_PLAY,    "Play D1"},
+{D1_HC1,     1, false, 0, 0,  39, 0,   false, kNodeNone, D1_PLAY,   D1_START,  D1_HC2,      D2_HC1,     "Hc1 D1"},
 {D1_HC2,     1, false, 0, 0,  40, 0,   false, kNodeNone, D1_PLAY,   D1_HC1,    D1_HC3,      D2_HC2,     "Hc2 D1"},
 {D1_HC3,     1, false, 0, 0,  41, 0,   false, kNodeNone, D1_PLAY,   D1_HC2,    D1_HC4,      D2_HC3,     "Hc3 D1"},
 {D1_HC4,     1, false, 0, 0,  42, 0,   false, D1_SYNC,   D1_PLAY,   D1_HC3,    D1_RATE,     D2_HC4,     "Hc4 D1"},
@@ -45,14 +45,17 @@ const Node kNodes[kNodeCount] = {
 {MASTER_HEAD,0, true,  2, 2,   0, 64,  false, MASTER_MAIN,kNodeNone,D2_EQ_LOW, MASTER_HMIX, MASTER_HEAD,"Head"},
 {MASTER_HMIX,0, true,  2, 5,   0, 64,  true,  MASTER_BAL,kNodeNone, MASTER_HEAD,D2_PLAY,    MASTER_HMIX,"HeadMix"},
 // ---- DECK 2 buttons ----
-{D2_CUE,     2, false, 1, 0,  37, 0,   false, kNodeNone, D2_PLAY,   MASTER_BAL,D2_HC1,      D1_CUE,     "Cue D2"},
-{D2_PLAY,    2, false, 1, 0,  36, 0,   false, D2_CUE,    kNodeNone, MASTER_HMIX,D2_HC1,     D1_PLAY,    "Play D2"},
-{D2_HC1,     2, false, 1, 0,  39, 0,   false, kNodeNone, D2_PLAY,   D2_CUE,    D2_HC2,      D1_HC1,     "Hc1 D2"},
+{D2_CUE,     2, false, 1, 0,  37, 0,   false, kNodeNone, D2_PLAY,   MASTER_BAL,D2_START,    D1_CUE,     "Cue D2"},
+{D2_PLAY,    2, false, 1, 0,  36, 0,   false, D2_CUE,    kNodeNone, MASTER_HMIX,D2_START,   D1_PLAY,    "Play D2"},
+{D2_HC1,     2, false, 1, 0,  39, 0,   false, kNodeNone, D2_PLAY,   D2_START,  D2_HC2,      D1_HC1,     "Hc1 D2"},
 {D2_HC2,     2, false, 1, 0,  40, 0,   false, kNodeNone, D2_PLAY,   D2_HC1,    D2_HC3,      D1_HC2,     "Hc2 D2"},
 {D2_HC3,     2, false, 1, 0,  41, 0,   false, kNodeNone, D2_PLAY,   D2_HC2,    D2_HC4,      D1_HC3,     "Hc3 D2"},
 {D2_HC4,     2, false, 1, 0,  42, 0,   false, D2_SYNC,   D2_PLAY,   D2_HC3,    D2_RATE,     D1_HC4,     "Hc4 D2"},
 {D2_SYNC,    2, false, 1, 0,  38, 0,   false, kNodeNone, D2_RATE,   D2_HC4,    kNodeNone,   D1_SYNC,    "Sync D2"},
 {D2_RATE,    2, true,  1, 10,  0, 64,  false, D2_SYNC,   D2_PLAY,   D2_HC4,    kNodeNone,   D1_RATE,    "Rate D2"},
+// ---- START/REW transport nodes (v3.2) ----
+{D1_START,   1, false, 0, 0,  50, 0,   false, D1_CUE,    D1_PLAY,   D1_PLAY,   D1_HC1,      D2_START,   "Start/Rew D1"},
+{D2_START,   2, false, 1, 0,  50, 0,   false, D2_CUE,    D2_PLAY,   D2_PLAY,   D2_HC1,      D1_START,   "Start/Rew D2"},
 };
 
 std::string MidiEvent::describe() const {

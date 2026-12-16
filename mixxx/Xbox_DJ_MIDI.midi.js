@@ -1,6 +1,6 @@
-/* Xbox DJ MIDI — Spatial Console v3.1 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.2 controller script for Mixxx 2.5.
  *
- * 35-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
+ * 37-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
  *
  * MIDI layout:
@@ -14,6 +14,7 @@
  *
  * v3.1: notes 0x30/0x31 = loop double / halve (X held + Left Stick),
  * Y toggles sync_enabled (SYNC indicator lights while locked).
+ * v3.2: note 0x32 = Start/Rew transport node ("start" pulse) per deck.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl.
@@ -93,6 +94,14 @@ XboxDJ.loopHalve = function (channel, control, value, status, group) {
     if (isPress(status, value)) {
         engine.setValue(group, "loop_halve", 1);
         engine.setValue(group, "loop_halve", 0);
+    }
+};
+
+// Start/Rew transport node (v3.2): note 0x32 -> "start" pulse.
+XboxDJ.startTrack = function (channel, control, value, status, group) {
+    if (isPress(status, value)) {
+        engine.setValue(group, "start", 1);
+        engine.setValue(group, "start", 0);
     }
 };
 

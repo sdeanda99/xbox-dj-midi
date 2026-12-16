@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3.1 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.2 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -441,6 +441,59 @@ static void test_zone_jumps() {
     check(m.focused() == xboxdj::D1_SYNC, "Y -> jump to Sync D1");
 }
 
+// v3.2: Start/Rew transport node (note 50) wiring, activation, and mirrors.
+static void test_start_nodes() {
+    check(xboxdj::kNodeCount == 37, "kNodeCount == 37");
+    Mapper m;
+    // Deck 1 wiring: CUE right -> START; START up -> CUE; START right -> HC1;
+    // HC1 left -> START.
+    check(walk_to(m, xboxdj::D1_CUE), "walk to Cue D1");
+    GamepadInput right;
+    right.leftx = 1.0f;
+    feed(m, right, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_START, "D1_CUE right -> Start/Rew D1");
+    GamepadInput up;
+    up.lefty = -1.0f;
+    feed(m, up, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_CUE, "D1_START up -> Cue D1");
+    feed(m, right, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_START, "back on Start/Rew D1");
+    feed(m, right, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_HC1, "D1_START right -> Hc1 D1");
+    GamepadInput left;
+    left.leftx = -1.0f;
+    feed(m, left, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_START, "D1_HC1 left -> Start/Rew D1");
+    // A activates the START node: note 50 pulse on ch 0.
+    GamepadInput g;
+    g.a = true;
+    auto evs = run_col(m, g, 2);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 0, 50, 127), "A on Start D1 -> NoteOn ch0 50");
+    g.a = false;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOff, 0, 50) == 1,
+          "A release -> NoteOff ch0 50");
+    // Deck 2: same wiring + mirror jumps (RB from D1_START, LB from D2_START).
+    check(walk_to(m, xboxdj::D2_CUE), "walk to Cue D2");
+    feed(m, right, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D2_START, "D2_CUE right -> Start/Rew D2");
+    check(walk_to(m, xboxdj::D1_START), "walk back to Start/Rew D1");
+    g = GamepadInput{};
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_START, "RB on Start D1 -> mirror Start D2");
+    g = GamepadInput{};
+    g.lb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_START, "LB on Start D2 -> mirror Start D1");
+}
+
 static void test_lb_rb_mirror() {
     Mapper m;
     // Master (deck 0): LB -> Vol D1, RB -> Vol D2.
@@ -673,16 +726,17 @@ static void test_json_config() {
 }
 
 int main() {
-    std::printf("Spatial Console v3.1 mapper tests\n");
+    std::printf("Spatial Console v3.2 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
     test_neighbor_walks();
+    test_start_nodes();
     test_deck_tracking();
     test_b_y_x();
-test_x_hold_loop();
-test_zone_jumps();
-test_lb_rb_mirror();
+    test_x_hold_loop();
+    test_zone_jumps();
+    test_lb_rb_mirror();
     test_right_stick();
     test_r3_reset();
     test_a_activate();

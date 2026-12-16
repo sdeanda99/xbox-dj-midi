@@ -1,10 +1,11 @@
-# xbox-dj-midi — Spatial Console v3
+# xbox-dj-midi — Spatial Console v3.2
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
-reads the gamepad via SDL3 and translates it into a **35-node spatial graph
-modeled on the Mixxx LateNight skin**: deck strips, EQ column, crossfader and
-master section, navigated with the Left Stick and turned with the Right Stick.
+reads the gamepad via SDL3 and translates it into a **37-node spatial graph
+modeled on the Mixxx LateNight skin**: deck strips (now with Start/Rew
+transport nodes), EQ column, crossfader and master section, navigated with
+the Left Stick and turned with the Right Stick.
 Every control is emitted as standard MIDI (Notes + Control Changes) on an ALSA
 Sequencer port named **Xbox DJ MIDI**, which the Mixxx preset maps to deck
 controls.
@@ -31,11 +32,14 @@ scripts/install-system.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
-# run bridge + Mixxx together (foreground dashboard, clean Ctrl-C shutdown)
+# run bridge + HUD overlay + Mixxx together (foreground dashboard, clean Ctrl-C shutdown)
 xbox-dj-start
 ```
 
-## The spatial console (35 nodes)
+`xbox-dj-start` also launches **xbox-dj-hud** (Wayland only) — a native
+always-on-top, click-through status pill; see *HUD overlay* below.
+
+## The spatial console (37 nodes)
 
 The cursor starts on the **Crossfader** with Deck 1 active. The Left Stick
 moves it along the exact neighbor edges below — always on, no modifier keys.
@@ -46,9 +50,9 @@ B / Y / X); master nodes keep the current deck.
 DECK 1                D1 STRIPS              MASTER         D2 STRIPS               DECK 2
 ──────────            ─────────              ──────         ────────                ─────────
 Cue D1    Play D1     HiEq D1   MidEq D1     Main           Gain D2   HiEq D2      Cue D2    Play D2
-Hc1..Hc4  Sync D1     LoEq D1   Filter D1    Balance        LoEq D2   MidEq D2     Hc1..Hc4  Sync D2
-Rate D1             | Vol D1  Pfl D1 | Head HeadMix         Filter D2 Vol D2  Pfl D2  Rate D2
-                      |____Crossfader____|
+          Start/Rew   LoEq D1   Filter D1    Balance        LoEq D2   MidEq D2               Start/Rew
+Hc1..Hc4  Sync D1   | Vol D1  Pfl D1 | Head  HeadMix        Filter D2 Vol D2  Pfl D2  Rate D2
+Rate D1                 |________Crossfader________|
 ```
 
 Full neighbor graph (`←↑↓→`, `—` = boundary; Up from Crossfader follows the
@@ -56,9 +60,10 @@ active deck):
 
 | Node | Type | MIDI | ← | ↑ | ↓ | → |
 |------|------|------|---|---|---|---|
-| Cue D1 | BTN | ch1 n37 | — | — | Play D1 | Hc1 D1 |
-| Play D1 | BTN | ch1 n36 | — | Cue D1 | — | Hc1 D1 |
-| Hc1 D1 | BTN | ch1 n39 | Cue D1 | — | Play D1 | Hc2 D1 |
+| Cue D1 | BTN | ch1 n37 | — | — | Play D1 | Start/Rew D1 |
+| Play D1 | BTN | ch1 n36 | — | Cue D1 | — | Start/Rew D1 |
+| Start/Rew D1 | BTN | ch1 n50 | Play D1 | Cue D1 | Play D1 | Hc1 D1 |
+| Hc1 D1 | BTN | ch1 n39 | Start/Rew D1 | — | Play D1 | Hc2 D1 |
 | Hc2 D1 | BTN | ch1 n40 | Hc1 D1 | — | Play D1 | Hc3 D1 |
 | Hc3 D1 | BTN | ch1 n41 | Hc2 D1 | — | Play D1 | Hc4 D1 |
 | Hc4 D1 | BTN | ch1 n42 | Hc3 D1 | Sync D1 | Play D1 | Rate D1 |
@@ -83,9 +88,10 @@ active deck):
 | Balance | KNOB ⇄ | ch3 cc4 | Main | — | HeadMix | Cue D2 |
 | Head | KNOB | ch3 cc2 | LoEq D2 | Main | — | HeadMix |
 | HeadMix | KNOB ⇄ | ch3 cc5 | Head | Balance | — | Play D2 |
-| Cue D2 | BTN | ch2 n37 | Balance | — | Play D2 | Hc1 D2 |
-| Play D2 | BTN | ch2 n36 | HeadMix | Cue D2 | — | Hc1 D2 |
-| Hc1 D2 | BTN | ch2 n39 | Cue D2 | — | Play D2 | Hc2 D2 |
+| Cue D2 | BTN | ch2 n37 | Balance | — | Play D2 | Start/Rew D2 |
+| Play D2 | BTN | ch2 n36 | HeadMix | Cue D2 | — | Start/Rew D2 |
+| Start/Rew D2 | BTN | ch2 n50 | Play D2 | Cue D2 | Play D2 | Hc1 D2 |
+| Hc1 D2 | BTN | ch2 n39 | Start/Rew D2 | — | Play D2 | Hc2 D2 |
 | Hc2 D2 | BTN | ch2 n40 | Hc1 D2 | — | Play D2 | Hc3 D2 |
 | Hc3 D2 | BTN | ch2 n41 | Hc2 D2 | — | Play D2 | Hc4 D2 |
 | Hc4 D2 | BTN | ch2 n42 | Hc3 D2 | Sync D2 | Play D2 | Rate D2 |
@@ -117,13 +123,33 @@ Cue and hotcues 1–4 are *holdable momentaries*. The preset binds **both**
 NoteOn (`0x9n`) and NoteOff (`0x8n`) of notes 37 / 39–42 to the same
 `XboxDJ.cue` / `XboxDJ.hotcueN` key; the script's `isPress()` turns a press
 into `1` and the release into `0`, so a hotcue or cue can never stick on.
-Play / Sync / PFL / Load / Loop are press-only toggles and bind NoteOn alone.
+Play / Sync / PFL / Load / Loop / Start are press-only toggles and bind
+NoteOn alone.
 
-## MIDI layout (55 bindings)
+## HUD overlay (xbox-dj-hud)
+
+On Wayland, `xbox-dj-start` also launches **xbox-dj-hud**: a native GTK4
+layer-shell pill that stays on top of Mixxx while letting every mouse click
+pass straight through to the deck underneath. It shows:
+
+- the **active deck** badge (cyan D1 / orange D2) and the **focused control**
+  with its live value (`> FILTER D1 52% <`),
+- the current mode (`[PRESS A]` / `[X: LOOP SIZE]` / `[LIVE]`),
+- a 4-way **direction compass** — the exact next node in each direction, so
+  you can plan a move before touching the stick,
+- the crossfader bar (D1 ←→ D2).
+
+The bridge broadcasts a compact JSON snapshot over UDP to `127.0.0.1:45821`
+whenever the focused node, knob value, crossfader, deck, or button state
+changes (plus a ~1 Hz heartbeat); the overlay listens non-blocking on the
+GLib main loop. On X11 or headless the overlay simply stays dark — the
+terminal dashboard (`--monitor`) remains available.
+
+## MIDI layout (57 bindings)
 
 | Channel | Notes | CCs |
 |---------|-------|-----|
-| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
+| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
 | Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
 | Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
 
@@ -156,7 +182,7 @@ Play / Sync / PFL / Load / Loop are press-only toggles and bind NoteOn alone.
 
 ```bash
 xbox-dj-midi --check-device   # gamepad / dongle / ALSA port report, exits 0
-xbox-dj-midi --self-test      # 36-check synthetic run on the real ALSA port
+xbox-dj-midi --self-test      # 46-check synthetic run on the real ALSA port
 xbox-dj-midi --monitor        # live 2D console dashboard (q / Ctrl-C to quit)
 xbox-dj-midi --verbose        # plain-text MIDI stream instead of dashboard
 ```
@@ -169,15 +195,17 @@ dongle stuck in idle (receiver-update) mode and prints recovery steps
 
 | Path | Purpose |
 |------|---------|
-| `src/mapper.*` | Pure-C++ 35-node graph → MIDI translation (unit-tested) |
+| `src/mapper.*` | Pure-C++ 37-node graph → MIDI translation (unit-tested) |
 | `src/midi_out.*` | ALSA Sequencer client/port "Xbox DJ MIDI" |
 | `src/usb_probe.*` | Device/dongle diagnostics |
-| `src/self_test.cpp` | 36-check spatial self-test on the real ALSA port |
+| `src/hud_tx.*` | Non-blocking UDP state broadcaster (127.0.0.1:45821) for the HUD |
+| `src/hud_overlay.cpp` | Native Wayland always-on-top click-through HUD (`xbox-dj-hud`, GTK4 layer-shell) |
+| `src/self_test.cpp` | 46-check spatial self-test on the real ALSA port |
 | `src/main.cpp` | 2D console dashboard, `--check-device`, `--verbose` |
-| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (51 bindings) |
+| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (57 bindings) |
 | `mixxx/Xbox_DJ_MIDI.midi.js` | Mixxx controller script |
 | `config/config.json` | Default tuning incl. nav timing |
-| `scripts/xbox-dj-start` | Run bridge + Mixxx with clean shutdown |
+| `scripts/xbox-dj-start` | Run bridge + HUD + Mixxx with clean shutdown |
 | `scripts/install-system.sh` | One-time Mixxx + udev install (sudo) |
 | `scripts/verify_e2e.py` | Full closed-loop verification (ctest + ALSA capture + mapping test) |
 | `tests/test_mapper.cpp` | Mapper unit tests (graph walks, latches, mirrors, B/Y/X) |

@@ -1,9 +1,11 @@
 // xbox-dj-midi: SDL3 Xbox DJ controller -> ALSA Sequencer MIDI translator for Mixxx.
-// Spatial Console v3: 35-node LateNight graph HUD, always-on left-stick nav,
-// right-stick knobs, B/Y/X deck actions, LB/RB mirror jumps.
+// Spatial Console v3.2: 37-node LateNight graph HUD, always-on left-stick nav,
+// right-stick knobs, B/Y/X deck actions, LB/RB mirror jumps, UDP state
+// broadcast for the xbox-dj-hud Wayland overlay.
 #include "mapper.hpp"
 #include "midi_out.hpp"
 #include "usb_probe.hpp"
+#include "hud_tx.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
@@ -17,7 +19,7 @@
 #include <vector>
 
 // Spatial-console self-test (src/self_test.cpp): deterministic synthetic input
-// covering every v3 rule and all 35 graph nodes, emitted on the real ALSA port.
+// covering every v3.2 rule and all 37 graph nodes, emitted on the real ALSA port.
 int run_self_test(int delay_ms, int wait_subscriber_ms);
 
 namespace {
@@ -72,7 +74,7 @@ void read_gamepad(SDL_Gamepad* gp, xboxdj::GamepadInput& in) {
     in.rt = norm_trigger(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 }
 // ---------------------------------------------------------------------------
-// Dashboard (Spatial Console v3: 35-node LateNight graph)
+// Dashboard (Spatial Console v3.2: 37-node LateNight graph)
 // ---------------------------------------------------------------------------
 struct EventLog {
     std::vector<std::string> lines; // chronological, oldest first
@@ -84,7 +86,7 @@ struct EventLog {
 
 // Visual group stacks: the four console columns of the LateNight layout.
 constexpr xboxdj::NodeId kDeck1Stack[] = {
-    xboxdj::D1_CUE, xboxdj::D1_PLAY, xboxdj::D1_HC1, xboxdj::D1_HC2,
+    xboxdj::D1_START, xboxdj::D1_CUE, xboxdj::D1_PLAY, xboxdj::D1_HC1, xboxdj::D1_HC2,
     xboxdj::D1_HC3, xboxdj::D1_HC4, xboxdj::D1_SYNC, xboxdj::D1_RATE};
 constexpr xboxdj::NodeId kMiddleStack[] = {
     xboxdj::D1_EQ_HIGH, xboxdj::D1_EQ_MID, xboxdj::D1_EQ_LOW, xboxdj::D1_FILTER,
@@ -94,7 +96,7 @@ constexpr xboxdj::NodeId kMiddleStack[] = {
 constexpr xboxdj::NodeId kMasterStack[] = {
     xboxdj::MASTER_MAIN, xboxdj::MASTER_BAL, xboxdj::MASTER_HEAD, xboxdj::MASTER_HMIX};
 constexpr xboxdj::NodeId kDeck2Stack[] = {
-    xboxdj::D2_CUE, xboxdj::D2_PLAY, xboxdj::D2_HC1, xboxdj::D2_HC2,
+    xboxdj::D2_START, xboxdj::D2_CUE, xboxdj::D2_PLAY, xboxdj::D2_HC1, xboxdj::D2_HC2,
     xboxdj::D2_HC3, xboxdj::D2_HC4, xboxdj::D2_SYNC, xboxdj::D2_RATE};
 constexpr int kStackRows = 15; // tallest group (middle column)
 
@@ -170,7 +172,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.1 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.2 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -207,13 +209,13 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     // 15 node rows: DECK 1 | middle (EQ + strips + xfade) | MASTER | DECK 2.
     for (int row = 0; row < kStackRows; ++row) {
         std::printf("  ");
-        draw_chip_slot(kDeck1Stack, 8, row, mapper);
+        draw_chip_slot(kDeck1Stack, 9, row, mapper);
         std::printf("\033[90m |\033[0m ");
         draw_chip_slot(kMiddleStack, kStackRows, row, mapper);
         std::printf("\033[90m |\033[0m ");
         draw_chip_slot(kMasterStack, 4, row, mapper);
         std::printf("\033[90m |\033[0m ");
-        draw_chip_slot(kDeck2Stack, 8, row, mapper);
+        draw_chip_slot(kDeck2Stack, 9, row, mapper);
         std::printf("\n");
     }
     // Focused control detail bar.
@@ -272,6 +274,7 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
     Uint64 last_tick = SDL_GetTicks();
     int subs = 0;
     xboxdj::GamepadInput in;
+    xboxdj::HudTx hud; // UDP state broadcast for xbox-dj-hud (no-op if unused)
     while (!g_stop.load()) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -326,6 +329,13 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
             last_sub_check = now;
             subs = midi.subscriber_count();
         }
+        {
+            const char* flash = mapper.button_active() ? "A"
+                              : mapper.b_held() ? "B"
+                              : mapper.x_held() ? "X"
+                              : mapper.y_held() ? "Y" : "";
+            hud.tick(mapper, gp != nullptr, flash, now);
+        }
         if (!verbose && now - last_draw >= 50) { // ~20 fps dashboard
             last_draw = now;
             const char* name = gp != nullptr ? SDL_GetGamepadName(gp) : "none";
@@ -365,7 +375,7 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3 (35-node graph, default)\n"
+        "  --monitor              live Spatial Console v3.2 (37-node graph, default)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"
         "  --self-test            deterministic synthetic input -> real ALSA port\n"
