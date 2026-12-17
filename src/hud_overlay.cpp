@@ -30,10 +30,13 @@
 //
 // Layout (~/.config/xbox-dj-midi/hud_layout.json, reloaded on mtime change)
 // ------------------------------------------------------------------------
-// 37 control boxes in logical px relative to the Mixxx window:
-//   {"D1_VOL": {"anchor":"left"|"center"|"right","dx":..,"dy":..,"w":..,"h":..}}
-// Box top-left: left -> win_x+dx, center -> win_x+win_w/2+dx,
-// right -> win_x+win_w+dx; y -> win_y+dy.
+// 37 control boxes. x = win_x + ax*win_w + dx, so one file hits both the
+// tiled 2126x846 calibration and the floating 1280x850 window (ax 0 / 0.5 / 1
+// are left / center / right; other ax values are the two-width fit).
+// y = win_y + dy, plus _window.floating_dy when j/clients says "floating".
+// That inset is the Qt menu bar inside the floating client (21 px here).
+// Hyprland's hyprbars titlebar is drawn above j/clients at/size, so it is
+// not added again.
 //
 // Highlight + floating tag
 // ------------------------
@@ -171,11 +174,12 @@ void parse_state(const char* json) {
 // Control-box layout (37 entries), reloaded when the file mtime changes
 // ---------------------------------------------------------------------------
 struct CtrlBox {
-    enum Anchor { LEFT, CENTER, RIGHT } anchor = LEFT;
+    double ax = 0; // 0 left, 0.5 center, 1 right, or a two-width fraction
     double dx = 0, dy = 0, w = 0, h = 0;
 };
 
 std::unordered_map<std::string, CtrlBox> g_layout;
+double g_floating_dy = 0; // added to dy only while the Mixxx client is floating
 struct stat g_layout_st{};
 bool g_layout_st_valid = false;
 
@@ -202,16 +206,25 @@ bool load_layout(const std::string& path) {
         GList* members = json_object_get_members(root);
         for (GList* l = members; l != nullptr; l = l->next) {
             const char* name = static_cast<const char*>(l->data);
+            if (name == nullptr) continue;
+            // "_window" is not a control. It carries the floating y inset.
+            if (name[0] == '_') {
+                JsonObject* meta = json_object_get_object_member(root, name);
+                if (meta != nullptr && std::strcmp(name, "_window") == 0 &&
+                    json_object_has_member(meta, "floating_dy")) {
+                    g_floating_dy = json_object_get_double_member(meta, "floating_dy");
+                }
+                continue;
+            }
             JsonObject* box = json_object_get_object_member(root, name);
-            if (name == nullptr || box == nullptr) continue;
+            if (box == nullptr) continue;
             CtrlBox b;
-            const char* anchor = json_object_has_member(box, "anchor")
-                                     ? json_object_get_string_member(box, "anchor")
-                                     : nullptr;
-            if (anchor != nullptr) {
-                if (std::strcmp(anchor, "center") == 0) b.anchor = CtrlBox::CENTER;
-                else if (std::strcmp(anchor, "right") == 0) b.anchor = CtrlBox::RIGHT;
-                else b.anchor = CtrlBox::LEFT;
+            if (json_object_has_member(box, "ax")) {
+                b.ax = json_object_get_double_member(box, "ax");
+            } else if (json_object_has_member(box, "anchor")) {
+                const char* anchor = json_object_get_string_member(box, "anchor");
+                if (anchor != nullptr && std::strcmp(anchor, "center") == 0) b.ax = 0.5;
+                else if (anchor != nullptr && std::strcmp(anchor, "right") == 0) b.ax = 1.0;
             }
             if (json_object_has_member(box, "dx")) b.dx = json_object_get_double_member(box, "dx");
             if (json_object_has_member(box, "dy")) b.dy = json_object_get_double_member(box, "dy");
@@ -250,6 +263,7 @@ void check_layout() {
 struct HyprState {
     bool ok = false;          // last poll completed
     bool have_mixxx = false;  // a mapped org.mixxx.Mixxx client exists
+    bool floating = false;    // j/clients "floating" — adds _window.floating_dy
     int mixxx_ws = -1;
     int active_ws = -1;
     double win_x = 0, win_y = 0, win_w = 0, win_h = 0; // logical, monitor-relative
@@ -319,6 +333,7 @@ void poll_hyprland() {
     if (sock.empty()) {
         g_hypr.ok = false;
         g_hypr.have_mixxx = false;
+        g_hypr.floating = false;
         return;
     }
     std::string resp;
@@ -341,6 +356,7 @@ void poll_hyprland() {
     if (!hypr_query(sock, "j/clients", resp)) { g_hypr.ok = false; return; }
     int cx = -1, cy = -1, cw = 0, chh = 0, cws = -1;
     bool found = false;
+    bool floating = false;
     parser = json_parser_new();
     if (json_parser_load_from_data(parser, resp.c_str(), -1, &err)) {
         JsonNode* root = json_parser_get_root(parser);
@@ -368,6 +384,8 @@ void poll_hyprland() {
                 cw = static_cast<int>(json_array_get_double_element(size, 0));
                 chh = static_cast<int>(json_array_get_double_element(size, 1));
                 cws = json_object_get_int_member(ws, "id");
+                floating = json_object_has_member(c, "floating") &&
+                           json_object_get_boolean_member(c, "floating");
                 found = true;
                 break;
             }
@@ -376,6 +394,7 @@ void poll_hyprland() {
     g_clear_error(&err);
     g_object_unref(parser);
     g_hypr.have_mixxx = found;
+    g_hypr.floating = floating;
     g_hypr.mixxx_ws = cws;
     if (!found) { g_hypr.ok = true; return; }
 
@@ -540,12 +559,8 @@ void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
 
 // Box top-left for a layout entry, in Cairo (logical) coordinates.
 void box_pos(const CtrlBox& b, double& x, double& y) {
-    x = g_hypr.win_x + (b.anchor == CtrlBox::LEFT
-                            ? b.dx
-                            : b.anchor == CtrlBox::CENTER
-                                  ? b.dx + g_hypr.win_w / 2.0
-                                  : b.dx + g_hypr.win_w);
-    y = g_hypr.win_y + b.dy;
+    x = g_hypr.win_x + b.ax * g_hypr.win_w + b.dx;
+    y = g_hypr.win_y + b.dy + (g_hypr.floating ? g_floating_dy : 0.0);
 }
 
 void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {

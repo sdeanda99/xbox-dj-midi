@@ -7,14 +7,20 @@
 #include "usb_probe.hpp"
 #include "hud_tx.hpp"
 #include <SDL3/SDL.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -73,6 +79,195 @@ void read_gamepad(SDL_Gamepad* gp, xboxdj::GamepadInput& in) {
     in.lt = norm_trigger(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
     in.rt = norm_trigger(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 }
+
+// EasySMX X15 sim telemetry (UDP 127.0.0.1:45822). Buttons and axes use the
+// sim's wire names. m1/m2 are not mapper buttons: a press also asserts the
+// button named by remap (default m1=dpad_left, m2=dpad_right). +ly/+ry is
+// down, which is already the SDL stick sign. A real SDL gamepad, when one
+// is open, still wins over this feed.
+bool* sim_button(xboxdj::GamepadInput& in, std::string_view name) {
+    if (name == "a") return &in.a;
+    if (name == "b") return &in.b;
+    if (name == "x") return &in.x;
+    if (name == "y") return &in.y;
+    if (name == "lb") return &in.lb;
+    if (name == "rb") return &in.rb;
+    if (name == "back") return &in.back;
+    if (name == "start") return &in.start;
+    if (name == "l3") return &in.l3;
+    if (name == "r3") return &in.r3;
+    if (name == "dpad_up") return &in.dpad_up;
+    if (name == "dpad_down") return &in.dpad_down;
+    if (name == "dpad_left") return &in.dpad_left;
+    if (name == "dpad_right") return &in.dpad_right;
+    return nullptr;
+}
+float* sim_axis(xboxdj::GamepadInput& in, std::string_view name) {
+    if (name == "lx") return &in.leftx;
+    if (name == "ly") return &in.lefty;
+    if (name == "rx") return &in.rightx;
+    if (name == "ry") return &in.righty;
+    if (name == "lt") return &in.lt;
+    if (name == "rt") return &in.rt;
+    return nullptr;
+}
+// Copy the {...} that follows "key": . Returns false if the key is absent.
+bool sim_object(const std::string& json, const char* key, std::string& body) {
+    const std::string pat = std::string("\"") + key + "\":";
+    const auto at = json.find(pat);
+    if (at == std::string::npos) return false;
+    const char* p = json.c_str() + at + pat.size();
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p != '{') return false;
+    const char* start = p;
+    int depth = 0;
+    for (; *p != '\0'; ++p) {
+        if (*p == '{') ++depth;
+        else if (*p == '}') {
+            if (--depth == 0) {
+                body.assign(start + 1, p); // inside the braces
+                return true;
+            }
+        }
+    }
+    return false;
+}
+void sim_apply_buttons(const std::string& body, xboxdj::GamepadInput& in,
+                       bool& m1, bool& m2) {
+    const char* p = body.c_str();
+    while (*p != '\0') {
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const char* key = ++p;
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const std::string_view name(key, static_cast<std::size_t>(p - key));
+        ++p;
+        while (*p == ' ' || *p == ':' || *p == '\t') ++p;
+        const bool down = *p == '1' || *p == 't'; // 1 or true
+        if (name == "m1") m1 = down;
+        else if (name == "m2") m2 = down;
+        else if (bool* field = sim_button(in, name)) *field = down;
+        while (*p != '\0' && *p != ',' && *p != '}') ++p;
+    }
+}
+void sim_apply_axes(const std::string& body, xboxdj::GamepadInput& in) {
+    const char* p = body.c_str();
+    while (*p != '\0') {
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const char* key = ++p;
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const std::string_view name(key, static_cast<std::size_t>(p - key));
+        ++p;
+        while (*p == ' ' || *p == ':' || *p == '\t') ++p;
+        char* end = nullptr;
+        const float v = std::strtof(p, &end);
+        if (end != p) {
+            if (float* field = sim_axis(in, name)) *field = v;
+            p = end;
+        }
+        while (*p != '\0' && *p != ',' && *p != '}') ++p;
+    }
+}
+void sim_apply_remap(const std::string& body, std::string& m1_to, std::string& m2_to) {
+    const char* p = body.c_str();
+    while (*p != '\0') {
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const char* key = ++p;
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const std::string_view name(key, static_cast<std::size_t>(p - key));
+        ++p;
+        while (*p != '\0' && *p != '"') ++p;
+        if (*p == '\0') break;
+        const char* val = ++p;
+        while (*p != '\0' && *p != '"') ++p;
+        const std::string target(val, static_cast<std::size_t>(p - val));
+        if (name == "m1" && !target.empty()) m1_to = target;
+        else if (name == "m2" && !target.empty()) m2_to = target;
+        if (*p == '"') ++p;
+    }
+}
+bool sim_parse(const std::string& json, xboxdj::GamepadInput& in, bool& connected) {
+    in = xboxdj::GamepadInput{};
+    const auto cpos = json.find("\"connected\":");
+    if (cpos == std::string::npos) return false;
+    const char* c = json.c_str() + cpos + std::strlen("\"connected\":");
+    while (*c == ' ') ++c;
+    connected = std::strncmp(c, "true", 4) == 0;
+    std::string body;
+    bool m1 = false, m2 = false;
+    if (sim_object(json, "buttons", body)) sim_apply_buttons(body, in, m1, m2);
+    if (sim_object(json, "axes", body)) sim_apply_axes(body, in);
+    std::string m1_to = "dpad_left";
+    std::string m2_to = "dpad_right";
+    if (sim_object(json, "remap", body)) sim_apply_remap(body, m1_to, m2_to);
+    if (m1) {
+        if (bool* field = sim_button(in, m1_to)) *field = true;
+    }
+    if (m2) {
+        if (bool* field = sim_button(in, m2_to)) *field = true;
+    }
+    return true;
+}
+
+struct SimUdp {
+    int fd = -1;
+    xboxdj::GamepadInput in{};
+    bool connected = false;
+    bool fresh = false;
+    Uint64 last_ms = 0;
+    bool open(const std::string& host, int port, std::string& err) {
+        fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) { err = "socket"; return false; }
+        int yes = 1;
+        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(static_cast<std::uint16_t>(port));
+        if (::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
+            err = "bad sim host";
+            ::close(fd);
+            fd = -1;
+            return false;
+        }
+        if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            err = std::string("bind ") + host + ":" + std::to_string(port) + " " + std::strerror(errno);
+            ::close(fd);
+            fd = -1;
+            return false;
+        }
+        return true;
+    }
+    void close() {
+        if (fd >= 0) ::close(fd);
+        fd = -1;
+    }
+    void drain() {
+        if (fd < 0) return;
+        char buf[8192];
+        for (;;) {
+            const ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
+            if (n < 0) break;
+            buf[n] = '\0';
+            xboxdj::GamepadInput next;
+            bool conn = false;
+            if (sim_parse(std::string(buf, static_cast<std::size_t>(n)), next, conn)) {
+                in = next;
+                connected = conn;
+                fresh = true;
+                last_ms = SDL_GetTicks();
+            }
+        }
+    }
+    // Heartbeat is 100 ms. Treat silence longer than this as no controller.
+    bool live() const {
+        return fresh && connected && SDL_GetTicks() - last_ms < 500;
+    }
+};
 // ---------------------------------------------------------------------------
 // Dashboard (Spatial Console v3.3: 37-node LateNight graph)
 // ---------------------------------------------------------------------------
@@ -247,7 +442,8 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
 // ---------------------------------------------------------------------------
 // Monitor / verbose loop
 // ---------------------------------------------------------------------------
-int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
+int run_monitor(xboxdj::MidiOut& midi, bool verbose,
+                 const std::string& sim_host, int sim_port) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -275,6 +471,17 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
     int subs = 0;
     xboxdj::GamepadInput in;
     xboxdj::HudTx hud; // UDP state broadcast for xbox-dj-hud (no-op if unused)
+    SimUdp sim;
+    SimUdp* sim_ptr = nullptr;
+    if (sim_port > 0) {
+        std::string err;
+        if (!sim.open(sim_host, sim_port, err)) {
+            std::fprintf(stderr, "sim udp disabled: %s\n", err.c_str());
+        } else {
+            std::fprintf(stderr, "sim udp listening on %s:%d\n", sim_host.c_str(), sim_port);
+            sim_ptr = &sim;
+        }
+    }
     while (!g_stop.load()) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -299,8 +506,10 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
                 break;
             }
         }
+        if (sim_ptr != nullptr) sim_ptr->drain();
         in = xboxdj::GamepadInput{};
-        if (gp != nullptr) read_gamepad(gp, in);
+        if (gp != nullptr) read_gamepad(gp, in); // a real pad wins over the sim feed
+        else if (sim_ptr != nullptr && sim_ptr->live()) in = sim_ptr->in;
         // Real elapsed frame time for nav repeat + knob rate (~16-20 ms).
         const Uint64 now = SDL_GetTicks();
         int dt = static_cast<int>(now - last_tick);
@@ -334,16 +543,21 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose) {
                               : mapper.b_held() ? "B"
                               : mapper.x_held() ? "X"
                               : mapper.y_held() ? "Y" : "";
-            hud.tick(mapper, gp != nullptr, flash, now);
+            const bool sim_live = sim_ptr != nullptr && sim_ptr->live();
+            hud.tick(mapper, gp != nullptr || sim_live, flash, now);
         }
         if (!verbose && now - last_draw >= 50) { // ~20 fps dashboard
             last_draw = now;
-            const char* name = gp != nullptr ? SDL_GetGamepadName(gp) : "none";
-            draw_dashboard(mapper, log, gp != nullptr, name, subs,
+            const char* name = gp != nullptr ? SDL_GetGamepadName(gp)
+                               : (sim_ptr != nullptr && sim_ptr->live()) ? "EasySMX X15 sim"
+                               : "none";
+            const bool pad_ok = gp != nullptr || (sim_ptr != nullptr && sim_ptr->live());
+            draw_dashboard(mapper, log, pad_ok, name, subs,
                            midi.client_id(), midi.port_id());
         }
         SDL_Delay(15); // ~60 fps polling -> real dt ~16-20 ms
     }
+    sim.close();
     if (gp != nullptr) SDL_CloseGamepad(gp);
     SDL_Quit();
     return 0;
@@ -376,6 +590,7 @@ void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
         "  --monitor              live Spatial Console v3.3 (37-node graph, default)\n"
+        "  --sim-udp [HOST:PORT]  read EasySMX X15 telemetry (default 127.0.0.1:45822)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"
         "  --self-test            deterministic synthetic input -> real ALSA port\n"
@@ -390,9 +605,30 @@ int main(int argc, char** argv) {
     Mode mode = Mode::Monitor;
     int delay_ms = 0;
     int wait_sub_ms = 0;
+    bool sim_udp = false;
+    std::string sim_host = "127.0.0.1";
+    int sim_port = 45822;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--monitor") mode = Mode::Monitor;
+        else if (arg == "--sim-udp") {
+            sim_udp = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                const std::string spec{argv[++i]};
+                const auto colon = spec.rfind(':');
+                if (colon == std::string::npos) {
+                    sim_port = std::atoi(spec.c_str());
+                } else {
+                    sim_host = spec.substr(0, colon);
+                    if (sim_host == "localhost") sim_host = "127.0.0.1";
+                    sim_port = std::atoi(spec.c_str() + colon + 1);
+                }
+                if (sim_port <= 0 || sim_port > 65535) {
+                    std::fprintf(stderr, "bad --sim-udp port in '%s'\n", spec.c_str());
+                    return 2;
+                }
+            }
+        }
         else if (arg == "--verbose") mode = Mode::Verbose;
         else if (arg == "--check-device") mode = Mode::CheckDevice;
         else if (arg == "--self-test") mode = Mode::SelfTest;
@@ -416,7 +652,9 @@ int main(int argc, char** argv) {
         }
         std::fprintf(stderr, "ALSA port ready: Xbox DJ MIDI (client %d, port %d)\n",
                      midi.client_id(), midi.port_id());
-        const int rc = run_monitor(midi, mode == Mode::Verbose);
+        const int rc = run_monitor(midi, mode == Mode::Verbose,
+                                   sim_udp ? sim_host : std::string(),
+                                   sim_udp ? sim_port : 0);
         midi.close();
         return rc;
     }

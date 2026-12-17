@@ -1,4 +1,4 @@
-# xbox-dj-midi — Spatial Console v3.3
+# xbox-dj-midi — Spatial Console v3.3.1
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
@@ -154,12 +154,17 @@ every mouse click still falls through to the deck underneath.
   exists (Mixxx not running), (b) Mixxx is on another workspace, (c) no UDP
   state packet from xbox-dj-midi arrived in the last **2000 ms**. No stuck
   overlays.
-- **Layout config**: `~/.config/xbox-dj-midi/hud_layout.json` maps all 37
-  control ids to boxes in logical px relative to the Mixxx window
-  (`{"D1_VOL": {"anchor":"left"|"center"|"right","dx":..,"dy":..,"w":..,"h":..}}`,
-  anchors: `left` → `win_x+dx`, `center` → `win_x+win_w/2+dx`,
-  `right` → `win_x+win_w+dx`). The file is reloaded automatically on mtime
-  change, so the layout can be calibrated without restarting the overlay.
+- **Layout config — multi-size responsive calibration**:
+  `~/.config/xbox-dj-midi/hud_layout.json` maps all 37 control ids to boxes
+  in logical px relative to the Mixxx window:
+  `x = win_x + ax*win_w + dx`, `y = win_y + dy + floating_dy`. `ax` is a
+  window-width fraction (`0` left, `0.5` center, `1` right; other values are
+  the two-width fit), so **one file calibrates both** the tiled 2126x846 and
+  the floating 1280x850 Mixxx window (verified pixel-perfect on both).
+  `_window.floating_dy` (21 px Qt menu-bar inset) is added to `y` only while
+  `j/clients` reports the Mixxx client floating. The file is reloaded
+  automatically on mtime change, so the layout can be calibrated without
+  restarting the overlay.
 
 The bridge broadcasts a compact JSON snapshot over UDP to `127.0.0.1:45821`
 whenever the focused node, knob value, crossfader, deck, or button state
@@ -209,6 +214,9 @@ The HUD's 37 control boxes live in `~/.config/xbox-dj-midi/hud_layout.json`
 
 ```bash
 xbox-dj-midi --check-device   # gamepad / dongle / ALSA port report, exits 0
+xbox-dj-midi --sim-udp        # drive live from easysmx-x15-sim UDP telemetry
+                              # (default 127.0.0.1:45822, or HOST:PORT / PORT;
+                              # no uinput root access needed)
 xbox-dj-midi --self-test      # 50-check synthetic run on the real ALSA port
 xbox-dj-midi --monitor        # live 2D console dashboard (q / Ctrl-C to quit)
 xbox-dj-midi --verbose        # plain-text MIDI stream instead of dashboard
