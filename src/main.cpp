@@ -1,7 +1,7 @@
 // xbox-dj-midi: SDL3 Xbox DJ controller -> ALSA Sequencer MIDI translator for Mixxx.
-// Spatial Console v3.2: 37-node LateNight graph HUD, always-on left-stick nav,
-// right-stick knobs, B/Y/X deck actions, LB/RB mirror jumps, UDP state
-// broadcast for the xbox-dj-hud Wayland overlay.
+// Spatial Console v3.3: 37-node LateNight graph HUD, always-on left-stick nav,
+// right-stick knobs, B/Y/X deck actions, LB/RB tap mirror jumps, LB+RB+R3
+// ultimate deck reset, UDP state broadcast for the xbox-dj-hud Wayland overlay.
 #include "mapper.hpp"
 #include "midi_out.hpp"
 #include "usb_probe.hpp"
@@ -19,7 +19,7 @@
 #include <vector>
 
 // Spatial-console self-test (src/self_test.cpp): deterministic synthetic input
-// covering every v3.2 rule and all 37 graph nodes, emitted on the real ALSA port.
+// covering every v3.3 rule and all 37 graph nodes, emitted on the real ALSA port.
 int run_self_test(int delay_ms, int wait_subscriber_ms);
 
 namespace {
@@ -74,7 +74,7 @@ void read_gamepad(SDL_Gamepad* gp, xboxdj::GamepadInput& in) {
     in.rt = norm_trigger(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 }
 // ---------------------------------------------------------------------------
-// Dashboard (Spatial Console v3.2: 37-node LateNight graph)
+// Dashboard (Spatial Console v3.3: 37-node LateNight graph)
 // ---------------------------------------------------------------------------
 struct EventLog {
     std::vector<std::string> lines; // chronological, oldest first
@@ -172,7 +172,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.2 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.3 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -239,9 +239,9 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
         for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
     }
     std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  X+LStick=LoopSz  "
-                "X=Load(tap)  Y=Sync+Jump  M1/Left=Gain  M2/Right=Play  L3=HC1  "
-                "Back=Filter  Start=Xfade  LB/RB=Mirror  LT/RT=Xfade  R3=Reset  "
-                "DPadUp/Dn=Lib  q=quit\033[0m\n");
+                "X=Load(tap)  Y=Sync+Jump  M1/Left=Vol  M2/Right=Play  L3=HC1  "
+                "Back=Filter  Start=Xfade  LB/RB=Mirror  LT/RT=Xfade  R3=Reset/ClrHC  "
+                "LB+RB+R3=DeckReset  DPadUp/Dn=Lib  q=quit\033[0m\n");
     std::fflush(stdout);
 }
 // ---------------------------------------------------------------------------
@@ -375,7 +375,7 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3.2 (37-node graph, default)\n"
+        "  --monitor              live Spatial Console v3.3 (37-node graph, default)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"
         "  --self-test            deterministic synthetic input -> real ALSA port\n"

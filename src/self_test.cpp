@@ -1,4 +1,4 @@
-// Spatial Console v3.2 self-test: every rule and all 37 graph nodes, driven by
+// Spatial Console v3.3 self-test: every rule and all 37 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
@@ -88,7 +88,7 @@ std::optional<PathStep> bfs_path(xboxdj::NodeId from,
 } // namespace
 
 int run_self_test(int delay_ms, int wait_subscriber_ms) {
-    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.1) ===\n");
+    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.3) ===\n");
 
     xboxdj::MidiOut midi;
     std::string err;
@@ -318,8 +318,9 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         add("P4 B on deck 2", "NoteOn ch1 46 127",
             has_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 46, 127),
             "on=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 46)));
-        // Flip deck mid-hold with LB (mirror D2_RATE -> D1_RATE), then release B:
-        // the NoteOff must replay on ch1 (the pressed deck), never ch0.
+        // Flip deck mid-hold with an LB tap (mirror D2_RATE -> D1_RATE fires on
+        // RELEASE), then release B: the NoteOff must replay on ch1 (the pressed
+        // deck), never ch0.
         g.lb = true;
         run(g, 1);
         g.lb = false;
@@ -458,35 +459,37 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         idle(1);
     }
 
-// --- P5: LB / RB polar-opposite mirror jumps ---
+    // --- P5: LB / RB polar-opposite mirror jumps (v3.3: tap-on-release) ---
     {
         nav(0.0f, 0.0f); // centered at Crossfader (deck 0)
         xboxdj::GamepadInput g;
-        g.lb = true; // deck 0 -> Vol D1
+        g.lb = true; // deck 0: press alone must NOT jump
         run(g, 1);
-        g.lb = false;
+        add("P5 LB press alone does not jump", "still Crossfader",
+            mapper.focused() == xboxdj::CROSSFADER, label_of(mapper.focused()));
+        g.lb = false; // release -> Vol D1
         run(g, 1);
-        add("P5 LB on master -> Vol D1", "focused=Vol D1, deck 1",
+        add("P5 LB tap on master -> Vol D1", "focused=Vol D1, deck 1",
             mapper.focused() == xboxdj::D1_VOL && mapper.active_deck() == 1,
             label_of(mapper.focused()) + " deck=" + std::to_string(mapper.active_deck()));
-        g.rb = true; // deck 1 -> mirror Vol D2
+        g.rb = true; // deck 1: tap -> mirror Vol D2
         run(g, 1);
         g.rb = false;
         run(g, 1);
-        add("P5 RB on deck 1 -> mirror Vol D2", "focused=Vol D2, deck 2",
+        add("P5 RB tap on deck 1 -> mirror Vol D2", "focused=Vol D2, deck 2",
             mapper.focused() == xboxdj::D2_VOL && mapper.active_deck() == 2,
             label_of(mapper.focused()) + " deck=" + std::to_string(mapper.active_deck()));
-        g.lb = true; // deck 2 -> mirror Vol D1
+        g.lb = true; // deck 2: tap -> mirror Vol D1
         run(g, 1);
         g.lb = false;
         run(g, 1);
-        add("P5 LB on deck 2 -> mirror Vol D1", "focused=Vol D1",
+        add("P5 LB tap on deck 2 -> mirror Vol D1", "focused=Vol D1",
             mapper.focused() == xboxdj::D1_VOL, label_of(mapper.focused()));
         g.lb = true; // deck 1 stays
         run(g, 1);
         g.lb = false;
         run(g, 1);
-        add("P5 LB on deck 1 stays", "focused=Vol D1",
+        add("P5 LB tap on deck 1 stays", "focused=Vol D1",
             mapper.focused() == xboxdj::D1_VOL, label_of(mapper.focused()));
         g.rb = true; // deck 1 -> mirror Vol D2
         run(g, 1);
@@ -496,7 +499,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         run(g, 1);
         g.rb = false;
         run(g, 1);
-        add("P5 RB on deck 2 stays", "focused=Vol D2",
+        add("P5 RB tap on deck 2 stays", "focused=Vol D2",
             mapper.focused() == xboxdj::D2_VOL, label_of(mapper.focused()));
         idle(1);
     }
@@ -529,9 +532,33 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             run(g, 2);
             g.a = false;
             run(g, 1);
+            // v3.3: hotcue nodes also answer R3 with a clear pulse (51..54).
+            bool hc_ok = true;
+            if (id >= xboxdj::D1_HC1 && id <= xboxdj::D1_HC4) {
+                const int note = 51 + (static_cast<int>(id) - static_cast<int>(xboxdj::D1_HC1));
+                xboxdj::GamepadInput r;
+                r.r3 = true;
+                run(r, 1);
+                r = xboxdj::GamepadInput{};
+                run(r, 1);
+                auto w2 = window(mark);
+                hc_ok = count_note(w2, xboxdj::MidiEvent::Type::NoteOn, n.channel, note) == 1 &&
+                        has_note(w2, xboxdj::MidiEvent::Type::NoteOff, n.channel, note, 0);
+            } else if (id >= xboxdj::D2_HC1 && id <= xboxdj::D2_HC4) {
+                const int note = 51 + (static_cast<int>(id) - static_cast<int>(xboxdj::D2_HC1));
+                xboxdj::GamepadInput r;
+                r.r3 = true;
+                run(r, 1);
+                r = xboxdj::GamepadInput{};
+                run(r, 1);
+                auto w2 = window(mark);
+                hc_ok = count_note(w2, xboxdj::MidiEvent::Type::NoteOn, n.channel, note) == 1 &&
+                        has_note(w2, xboxdj::MidiEvent::Type::NoteOff, n.channel, note, 0);
+            }
             idle(1);
             auto w = window(mark);
-            return has_note(w, xboxdj::MidiEvent::Type::NoteOn, n.channel, n.note, 127) &&
+            return hc_ok &&
+                   has_note(w, xboxdj::MidiEvent::Type::NoteOn, n.channel, n.note, 127) &&
                    has_note(w, xboxdj::MidiEvent::Type::NoteOff, n.channel, n.note, 0);
         };
         // Service the starting node, then hop to the nearest unvisited node and
@@ -648,6 +675,83 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         idle(1);
     }
 
+    // --- P7b: v3.3 R3 on a focused hotcue node clears it (notes 51..54) ---
+    {
+        walk_to(xboxdj::D1_HC1);
+        xboxdj::GamepadInput g;
+        std::size_t mark = all.size();
+        g.r3 = true;
+        run(g, 2); // held: edge only, exactly one clear pulse
+        g.r3 = false;
+        run(g, 1);
+        idle(1);
+        auto w = window(mark);
+        add("P7b R3 on Hc1 D1 -> clear pulse", "NoteOn+NoteOff ch0 51, event CLR HC1",
+            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 51) == 1 &&
+                has_note(w, xboxdj::MidiEvent::Type::NoteOff, 0, 51, 0) &&
+                mapper.last_event() == "CLR HC1",
+            "ons=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 51)) +
+                " event=" + mapper.last_event());
+        walk_to(xboxdj::D2_HC4);
+        mark = all.size();
+        g = xboxdj::GamepadInput{};
+        g.r3 = true;
+        run(g, 2);
+        g.r3 = false;
+        run(g, 1);
+        idle(1);
+        w = window(mark);
+        add("P7b R3 on Hc4 D2 -> clear pulse", "NoteOn+NoteOff ch1 54, event CLR HC4",
+            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 54) == 1 &&
+                has_note(w, xboxdj::MidiEvent::Type::NoteOff, 1, 54, 0) &&
+                mapper.last_event() == "CLR HC4",
+            "ons=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 54)) +
+                " event=" + mapper.last_event());
+    }
+
+    // --- P7c: v3.3 LB+RB+R3 = Ultimate Active-Deck Reset (7 knobs incl. Vol) ---
+    {
+        ensure_deck(1);
+        walk_to(xboxdj::D1_VOL);
+        xboxdj::GamepadInput g;
+        g.righty = 1.0f; // Vol down off its default
+        run(g, 5);
+        idle(1);
+        const int lowered = mapper.knob_value(0, 7);
+        std::size_t mark = all.size();
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        run(g, 1); // chord held: no mirror jump, no reset yet
+        g.r3 = true;
+        run(g, 2); // frame 1: Ultimate Reset; frame 2: held, silent
+        g.r3 = false;
+        run(g, 1);
+        g = xboxdj::GamepadInput{};
+        run(g, 1); // bumpers released: chord latch suppresses any mirror jump
+        idle(1);
+        auto w = window(mark);
+        int cc7 = 0;
+        bool cc7_100 = false;
+        for (const auto& e : w)
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 &&
+                e.data1 == 7) {
+                ++cc7;
+                if (e.data2 == 100) cc7_100 = true;
+            }
+        const bool all7 = mapper.knob_value(0, 1) == 64 && mapper.knob_value(0, 2) == 64 &&
+                          mapper.knob_value(0, 3) == 64 && mapper.knob_value(0, 4) == 64 &&
+                          mapper.knob_value(0, 5) == 64 && mapper.knob_value(0, 10) == 64 &&
+                          mapper.knob_value(0, 7) == 100;
+        add("P7c LB+RB+R3 Ultimate Reset D1",
+            "7 knobs reset (Vol 100), CC7 forced once, RESET D1",
+            lowered < 100 && all7 && cc7 == 1 && cc7_100 &&
+                mapper.last_event() == "RESET D1" &&
+                mapper.focused() == xboxdj::D1_VOL && mapper.active_deck() == 1,
+            "lowered=" + std::to_string(lowered) + " cc7=" + std::to_string(cc7) +
+                " event=" + mapper.last_event() + " focused=" + label_of(mapper.focused()));
+    }
+
     // --- P8: LT / RT always-on crossfader, shared with the CROSSFADER node ---
     {
         walk_to(xboxdj::D1_CUE); // far corner: triggers must still work
@@ -717,10 +821,12 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         xboxdj::GamepadInput g;
         g.a = true;
         run(g, 2); // NoteOn ch0 36
-        g.rb = true; // rising edge while A held: D1_PLAY -> mirror D2_PLAY
+        g.rb = true; // RB press while A held: no jump yet (tap-on-release)
         run(g, 1);
+        g = xboxdj::GamepadInput{};
+        g.a = true; // A stays held
+        run(g, 1); // RB release -> mirror jump D1_PLAY -> D2_PLAY
         g.a = false;
-        g.rb = false;
         run(g, 2); // NoteOff must replay ch0 36, never ch1
         idle(1);
         auto w = window(mark);
@@ -766,17 +872,19 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             std::to_string(all.size() - before_rest) + " extra events");
         std::unordered_set<int> cc_pairs, note_pairs;
         for (const auto& e : all) {
+            // Key = channel * 256 + data1: notes reach 54, so the old
+            // channel * 16 encoding collided (ch0 note 52 == ch1 note 36).
             if (e.type == xboxdj::MidiEvent::Type::ControlChange)
-                cc_pairs.insert(e.channel * 16 + e.data1);
+                cc_pairs.insert(e.channel * 256 + e.data1);
             else
-                note_pairs.insert(e.channel * 16 + e.data1);
+                note_pairs.insert(e.channel * 256 + e.data1);
         }
         // 19 knob CCs; notes: ch0 = 8 node buttons + Load 44 + Loop 46 + loop-size
-        // 48/49 + Start 50 = 13, ch1 = 8 node buttons + Loop 46 + loop-size
-        // 48/49 + Start 50 = 12, plus library 44/45 on ch2 = 2 -> 27 unique
-        // (ch, note) pairs.
-        add("P12 unique MIDI pairs", "19 CC pairs, 27 note pairs",
-        cc_pairs.size() == 19 && note_pairs.size() == 27,
+        // 48/49 + Start 50 + hotcue-clear 51..54 = 17, ch1 = 8 node buttons +
+        // Loop 46 + loop-size 48/49 + Start 50 + hotcue-clear 51..54 = 16, plus
+        // library 44/45 on ch2 = 2 -> 35 unique (ch, note) pairs.
+        add("P12 unique MIDI pairs", "19 CC pairs, 35 note pairs",
+        cc_pairs.size() == 19 && note_pairs.size() == 35,
             "cc=" + std::to_string(cc_pairs.size()) + " notes=" +
                 std::to_string(note_pairs.size()));
         add("P12 graph walks intact", "every BFS step landed exactly", walk_ok,

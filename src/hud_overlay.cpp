@@ -1,97 +1,473 @@
-// xbox-dj-hud: always-on-top, click-through Wayland HUD for xbox-dj-midi.
+// xbox-dj-hud — Turn B: fullscreen transparent click-through Cairo overlay
+// that highlights the focused control of the 37-node Xbox DJ spatial console
+// directly on the Mixxx LateNight window.
 //
-// Listens for compact JSON state snapshots on UDP 127.0.0.1:45821 (broadcast
-// by xbox-dj-midi --monitor) and renders a dark translucent pill in the
-// layer-shell OVERLAY layer, Mixxx LateNight style:
-//   1) deck badge + LARGE focused control name + status/mode badge
-//   2) live level bar on [KNOB] nodes, "A = Trigger" hint on [BTN] nodes
-//   3) 4-way directional compass (UP / LEFT / RIGHT / DOWN neighbour labels)
-//   4) compact crossfader bar (D1 <-> D2)
+// Rendering model
+// ---------------
+// GTK4 + gtk4-layer-shell surface in the OVERLAY layer, anchored to all four
+// edges with zero margins and exclusive zone -1, so the Cairo snapshot covers
+// the whole monitor and Cairo (0,0) == monitor (0,0) (no panel offset).
+// An EMPTY input region (re-applied on realize and on map) makes 100% of the
+// mouse clicks fall through to Mixxx underneath; keyboard mode is NONE.
 //
-// The surface has an EMPTY input region, so every mouse click passes straight
-// through to Mixxx underneath. Keyboard mode is NONE; exclusive zone 0.
+// Tracking (every ~120 ms via the Hyprland IPC unix socket
+// $XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock)
+// ---------------------------------------------------------------------------
+// j/activeworkspace + j/clients + j/monitors locate org.mixxx.Mixxx and give
+// its logical rect (win_x, win_y, win_w, win_h) relative to its monitor plus
+// the monitor scale. Observed on this box (Hyprland 0.57.2, 3440x1440@1.6):
+// j/clients at/size are LOGICAL px (a tiled chrome sits at 12,12 with size
+// 2126x846: gaps_out 10 + border 2 = 12 margin, 2126 + 2*12 = 2150 = logical
+// width), while j/monitors width/height are PHYSICAL px (3440) and are
+// divided by scale here.
+//
+// Strict auto-hide (fixes the stuck top-left overlay)
+// ---------------------------------------------------
+// The canvas is drawn completely transparent whenever ANY of these holds:
+//   (a) no mapped org.mixxx.Mixxx client exists (Mixxx not running),
+//   (b) mixxx_ws_id != active_ws_id (Mixxx on another workspace),
+//   (c) no UDP state packet arrived from xbox-dj-midi in the last 2000 ms.
+//
+// Layout (~/.config/xbox-dj-midi/hud_layout.json, reloaded on mtime change)
+// ------------------------------------------------------------------------
+// 37 control boxes in logical px relative to the Mixxx window:
+//   {"D1_VOL": {"anchor":"left"|"center"|"right","dx":..,"dy":..,"w":..,"h":..}}
+// Box top-left: left -> win_x+dx, center -> win_x+win_w/2+dx,
+// right -> win_x+win_w+dx; y -> win_y+dy.
+//
+// Highlight + floating tag
+// ------------------------
+// Soft outer glow (three fading strokes) plus a crisp 2.75 px rounded-rect
+// border around the focused control: cyan #22d3ee D1, orange #fb923c D2,
+// purple #a78bfa master; green #4ade80 while A/B/Y is held; red #f87171 on
+// CLR HC* events; gold #facc15 on RESET D1/D2 — during a reset all seven
+// knobs of that deck light up gold simultaneously.
+// A compact dark translucent tag docks just above the highlight box (below
+// when near the top edge): "VOL D1 79%" plus a mini level bar on knobs,
+// "A: Press  R3: Clear" on hotcues, "A: Press" on other buttons, and
+// "X: Loop Size" while X is held.
+//
+// UDP state protocol (unchanged): single-line JSON snapshots on
+// 127.0.0.1:45821 produced by xbox-dj-midi's HudTx (src/hud_tx.cpp).
 #include <gtk/gtk.h>
 #include <gtk4-layer-shell.h>
 #include <glib-unix.h>
+#include <json-glib/json-glib.h>
+#include <pango/pangocairo.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 
 namespace {
 
 constexpr int kHudPort = 45821;
+constexpr int kPollMs = 120;                        // Hyprland IPC / layout poll
+constexpr unsigned long long kUdpTimeoutMs = 2000;  // auto-hide after silence
+constexpr double kBorderPx = 2.75;                  // crisp highlight border
 
+struct Rgb {
+    double r, g, b;
+};
+constexpr Rgb kCyan  {0x22 / 255.0, 0xd3 / 255.0, 0xee / 255.0}; // #22d3ee D1
+constexpr Rgb kOrange{0xfb / 255.0, 0x92 / 255.0, 0x3c / 255.0}; // #fb923c D2
+constexpr Rgb kPurple{0xa7 / 255.0, 0x8b / 255.0, 0xfa / 255.0}; // #a78bfa master
+constexpr Rgb kGreen {0x4a / 255.0, 0xde / 255.0, 0x80 / 255.0}; // #4ade80 A/B/Y
+constexpr Rgb kRed   {0xf8 / 255.0, 0x71 / 255.0, 0x71 / 255.0}; // #f87171 CLR HC*
+constexpr Rgb kGold  {0xfa / 255.0, 0xcc / 255.0, 0x15 / 255.0}; // #facc15 RESET
+
+unsigned long long now_ms() {
+    return static_cast<unsigned long long>(g_get_monotonic_time() / 1000);
+}
+
+bool dbg() {
+    return g_getenv("XBOX_DJ_HUD_DEBUG") != nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// UDP state snapshot (protocol produced by src/hud_tx.cpp)
+// ---------------------------------------------------------------------------
 struct HudState {
     bool connected = false;
-    int deck = 1;             // 1, 2, or 0 (master)
-    std::string label;        // focused node label
-    std::string kind;         // "knob" | "btn"
-    int value = 0;            // latched knob value 0..127
-    int pct = 0;              // value as percent
-    int xfade = 64;           // crossfader 0..127
-    bool x_loop = false;      // X held (loop-size mode)
-    std::string flash;        // held face button: "A" / "B" / "X" / "Y" / ""
+    int deck = 1;          // 1, 2 or 0 (master / crossfader)
+    std::string id;        // node id, e.g. "D1_VOL" / "CROSSFADER"
+    std::string label;     // e.g. "Vol D1"
+    std::string kind;      // "knob" | "btn"
+    int value = 0;         // latched knob value 0..127
+    int pct = 0;           // value as percent
+    int xfade = 64;
+    bool x_loop = false;   // X held (loop-size mode)
+    std::string flash;     // held face button: "A" / "B" / "X" / "Y" / ""
+    std::string event;     // timed event: "RESET D1", "CLR HC3", ...
     std::string up, down, left, right;
 };
 
 HudState g_state;
-GtkWidget *g_deck_badge = nullptr;
-GtkWidget *g_title = nullptr;
-GtkWidget *g_status = nullptr;
-GtkWidget *g_bar = nullptr; // GtkProgressBar (knob level)
-GtkWidget *g_hint = nullptr; // "A = Trigger" label (btn)
-GtkWidget *g_compass = nullptr;
-GtkWidget *g_xfade_bar = nullptr;
+unsigned long long g_last_udp_ms = 0;
+GtkWidget* g_area = nullptr;
+bool g_was_visible = false;
 
-// ---------------------------------------------------------------------------
-// Tiny fixed-shape JSON reader (payload is produced by hud_tx.cpp; no library
-// dependency needed for this one-line snapshot).
-// ---------------------------------------------------------------------------
-bool json_bool(const char *json, const char *key) {
-    const std::string pat = std::string("\"") + key + "\":true";
-    return std::strstr(json, pat.c_str()) != nullptr;
-}
-
-int json_int(const char *json, const char *key, int dflt) {
+// Locate a key's value, tolerating whitespace after the colon so senders may
+// emit pretty-printed JSON (hud_tx itself sends compact).
+const char* json_val(const char* json, const char* key) {
     const std::string pat = std::string("\"") + key + "\":";
-    const char *p = std::strstr(json, pat.c_str());
-    if (p == nullptr) return dflt;
-    return std::atoi(p + pat.size());
-}
-
-void json_str(const char *json, const char *key, std::string &out) {
-    const std::string pat = std::string("\"") + key + "\":\"";
-    const char *p = std::strstr(json, pat.c_str());
-    out.clear();
-    if (p == nullptr) return;
+    const char* p = std::strstr(json, pat.c_str());
+    if (p == nullptr) return nullptr;
     p += pat.size();
-    while (*p != '\0' && *p != '"') out.push_back(*p++);
+    while (*p == ' ' || *p == '\t') ++p;
+    return p;
 }
 
-void parse_state(const char *json) {
+bool json_bool(const char* json, const char* key) {
+    const char* p = json_val(json, key);
+    return p != nullptr && std::strncmp(p, "true", 4) == 0;
+}
+
+int json_int(const char* json, const char* key, int dflt) {
+    const char* p = json_val(json, key);
+    if (p == nullptr) return dflt;
+    return std::atoi(p);
+}
+
+void json_str(const char* json, const char* key, std::string& out) {
+    out.clear();
+    const char* p = json_val(json, key);
+    if (p == nullptr || *p != '"') return;
+    while (*++p != '\0' && *p != '"') out.push_back(*p);
+}
+
+void parse_state(const char* json) {
     g_state.connected = json_bool(json, "connected");
     g_state.deck = json_int(json, "deck", g_state.deck);
     g_state.value = json_int(json, "value", g_state.value);
     g_state.pct = json_int(json, "pct", g_state.value * 100 / 127);
     g_state.xfade = json_int(json, "xfade", g_state.xfade);
     g_state.x_loop = json_bool(json, "x_loop");
+    json_str(json, "id", g_state.id);
     json_str(json, "label", g_state.label);
     json_str(json, "kind", g_state.kind);
     json_str(json, "flash", g_state.flash);
+    json_str(json, "event", g_state.event);
     json_str(json, "up", g_state.up);
     json_str(json, "down", g_state.down);
     json_str(json, "left", g_state.left);
     json_str(json, "right", g_state.right);
+}
+
+// ---------------------------------------------------------------------------
+// Control-box layout (37 entries), reloaded when the file mtime changes
+// ---------------------------------------------------------------------------
+struct CtrlBox {
+    enum Anchor { LEFT, CENTER, RIGHT } anchor = LEFT;
+    double dx = 0, dy = 0, w = 0, h = 0;
+};
+
+std::unordered_map<std::string, CtrlBox> g_layout;
+struct stat g_layout_st{};
+bool g_layout_st_valid = false;
+
+std::string layout_path() {
+    const char* home = g_get_home_dir();
+    return home ? std::string(home) + "/.config/xbox-dj-midi/hud_layout.json"
+                : std::string();
+}
+
+bool load_layout(const std::string& path) {
+    GError* err = nullptr;
+    JsonParser* parser = json_parser_new();
+    if (!json_parser_load_from_file(parser, path.c_str(), &err)) {
+        if (dbg() && err) g_printerr("xbox-dj-hud: layout parse: %s\n", err->message);
+        g_clear_error(&err);
+        g_object_unref(parser);
+        return false;
+    }
+    JsonNode* root_node = json_parser_get_root(parser);
+    JsonObject* root = root_node && JSON_NODE_HOLDS_OBJECT(root_node)
+                            ? json_node_get_object(root_node) : nullptr;
+    std::unordered_map<std::string, CtrlBox> next;
+    if (root != nullptr) {
+        GList* members = json_object_get_members(root);
+        for (GList* l = members; l != nullptr; l = l->next) {
+            const char* name = static_cast<const char*>(l->data);
+            JsonObject* box = json_object_get_object_member(root, name);
+            if (name == nullptr || box == nullptr) continue;
+            CtrlBox b;
+            const char* anchor = json_object_has_member(box, "anchor")
+                                     ? json_object_get_string_member(box, "anchor")
+                                     : nullptr;
+            if (anchor != nullptr) {
+                if (std::strcmp(anchor, "center") == 0) b.anchor = CtrlBox::CENTER;
+                else if (std::strcmp(anchor, "right") == 0) b.anchor = CtrlBox::RIGHT;
+                else b.anchor = CtrlBox::LEFT;
+            }
+            if (json_object_has_member(box, "dx")) b.dx = json_object_get_double_member(box, "dx");
+            if (json_object_has_member(box, "dy")) b.dy = json_object_get_double_member(box, "dy");
+            if (json_object_has_member(box, "w")) b.w = json_object_get_double_member(box, "w");
+            if (json_object_has_member(box, "h")) b.h = json_object_get_double_member(box, "h");
+            next.emplace(name, b);
+        }
+        g_list_free(members);
+    }
+    g_object_unref(parser);
+    if (next.empty()) return false;
+    g_layout = std::move(next);
+    if (dbg()) g_print("xbox-dj-hud: layout %zu boxes from %s\n", g_layout.size(), path.c_str());
+    return true;
+}
+
+void check_layout() {
+    const std::string path = layout_path();
+    if (path.empty()) return;
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) {
+        g_layout_st_valid = false;
+        return;
+    }
+    const bool changed = !g_layout_st_valid || st.st_mtime != g_layout_st.st_mtime ||
+                         st.st_mtim.tv_nsec != g_layout_st.st_mtim.tv_nsec;
+    if (!changed) return;
+    g_layout_st = st;
+    g_layout_st_valid = true;
+    if (load_layout(path) && g_area != nullptr) gtk_widget_queue_draw(g_area);
+}
+
+// ---------------------------------------------------------------------------
+// Hyprland IPC
+// ---------------------------------------------------------------------------
+struct HyprState {
+    bool ok = false;          // last poll completed
+    bool have_mixxx = false;  // a mapped org.mixxx.Mixxx client exists
+    int mixxx_ws = -1;
+    int active_ws = -1;
+    double win_x = 0, win_y = 0, win_w = 0, win_h = 0; // logical, monitor-relative
+    double scale = 1.0;
+    int mon_w_log = 0, mon_h_log = 0; // monitor size in logical px (tag clamping)
+};
+HyprState g_hypr;
+
+std::string hypr_socket_path() {
+    const char* dir = g_getenv("XDG_RUNTIME_DIR");
+    const char* sig = g_getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (dir == nullptr || sig == nullptr) return {};
+    return std::string(dir) + "/hypr/" + sig + "/.socket.sock";
+}
+
+// Connects, sends one IPC command and reads until the JSON reply is balanced
+// (Hyprland pretty-prints multi-line) or the connection ends / times out.
+bool hypr_query(const std::string& path, const char* cmd, std::string& resp) {
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path.c_str());
+    timeval tv{0, 200000};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        ::close(fd);
+        return false;
+    }
+    if (::send(fd, cmd, std::strlen(cmd), 0) < 0) {
+        ::close(fd);
+        return false;
+    }
+    char buf[16384];
+    int depth = 0;
+    bool in_str = false, esc = false, done = false;
+    while (!done) {
+        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break; // EOF, timeout or error: use what we have
+        resp.append(buf, static_cast<size_t>(n));
+        for (ssize_t i = 0; i < n; ++i) {
+            const char c = buf[i];
+            if (esc) { esc = false; continue; }
+            if (c == '\\' && in_str) { esc = true; continue; }
+            if (c == '"') { in_str = !in_str; continue; }
+            if (in_str) continue;
+            if (c == '{' || c == '[') ++depth;
+            else if (c == '}' || c == ']') {
+                if (--depth == 0) { done = true; break; }
+            }
+        }
+        if (resp.size() > (4u << 20)) break; // runaway guard
+    }
+    ::close(fd);
+    return !resp.empty();
+}
+
+std::string lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+void poll_hyprland() {
+    const std::string sock = hypr_socket_path();
+    if (sock.empty()) {
+        g_hypr.ok = false;
+        g_hypr.have_mixxx = false;
+        return;
+    }
+    std::string resp;
+    if (!hypr_query(sock, "j/activeworkspace", resp)) { g_hypr.ok = false; return; }
+    GError* err = nullptr;
+    JsonParser* parser = json_parser_new();
+    if (!json_parser_load_from_data(parser, resp.c_str(), -1, &err)) {
+        g_clear_error(&err);
+        g_object_unref(parser);
+        g_hypr.ok = false;
+        return;
+    }
+    JsonNode* ws_node = json_parser_get_root(parser);
+    g_hypr.active_ws = ws_node && JSON_NODE_HOLDS_OBJECT(ws_node)
+                          ? static_cast<int>(json_object_get_int_member(json_node_get_object(ws_node), "id"))
+                          : -1;
+    g_object_unref(parser);
+
+    resp.clear();
+    if (!hypr_query(sock, "j/clients", resp)) { g_hypr.ok = false; return; }
+    int cx = -1, cy = -1, cw = 0, chh = 0, cws = -1;
+    bool found = false;
+    parser = json_parser_new();
+    if (json_parser_load_from_data(parser, resp.c_str(), -1, &err)) {
+        JsonNode* root = json_parser_get_root(parser);
+        if (JSON_NODE_HOLDS_ARRAY(root)) {
+            JsonArray* arr = json_node_get_array(root);
+            for (guint i = 0; i < json_array_get_length(arr); ++i) {
+                JsonObject* c = json_node_get_object(json_array_get_element(arr, i));
+                if (c == nullptr || !json_object_has_member(c, "class")) continue;
+                if (!json_object_get_boolean_member(c, "mapped")) continue;
+                if (json_object_has_member(c, "hidden") && json_object_get_boolean_member(c, "hidden"))
+                    continue;
+                const std::string cls = lower(json_object_get_string_member(c, "class"));
+                const std::string icls = json_object_has_member(c, "initialClass")
+                                             ? lower(json_object_get_string_member(c, "initialClass"))
+                                             : std::string();
+                if (cls.find("mixxx") == std::string::npos &&
+                    icls.find("mixxx") == std::string::npos)
+                    continue;
+                JsonArray* at = json_object_get_array_member(c, "at");
+                JsonArray* size = json_object_get_array_member(c, "size");
+                JsonObject* ws = json_object_get_object_member(c, "workspace");
+                if (at == nullptr || size == nullptr || ws == nullptr) continue;
+                cx = static_cast<int>(json_array_get_double_element(at, 0));
+                cy = static_cast<int>(json_array_get_double_element(at, 1));
+                cw = static_cast<int>(json_array_get_double_element(size, 0));
+                chh = static_cast<int>(json_array_get_double_element(size, 1));
+                cws = json_object_get_int_member(ws, "id");
+                found = true;
+                break;
+            }
+        }
+    }
+    g_clear_error(&err);
+    g_object_unref(parser);
+    g_hypr.have_mixxx = found;
+    g_hypr.mixxx_ws = cws;
+    if (!found) { g_hypr.ok = true; return; }
+
+    resp.clear();
+    if (!hypr_query(sock, "j/monitors", resp)) { g_hypr.ok = false; return; }
+    double mon_x = 0, mon_y = 0, mon_w = 0, mon_h = 0, scale = 1.0;
+    bool have_mon = false;
+    parser = json_parser_new();
+    if (json_parser_load_from_data(parser, resp.c_str(), -1, &err)) {
+        JsonNode* root = json_parser_get_root(parser);
+        if (JSON_NODE_HOLDS_ARRAY(root)) {
+            JsonArray* arr = json_node_get_array(root);
+            // j/monitors width/height are PHYSICAL px here; normalize to logical.
+            for (guint i = 0; i < json_array_get_length(arr) && !have_mon; ++i) {
+                JsonObject* m = json_node_get_object(json_array_get_element(arr, i));
+                if (m == nullptr) continue;
+                const double sc = json_object_has_member(m, "scale")
+                                      ? json_object_get_double_member(m, "scale") : 1.0;
+                const double mx = json_object_get_double_member(m, "x") / (sc > 0 ? sc : 1.0);
+                const double my = json_object_get_double_member(m, "y") / (sc > 0 ? sc : 1.0);
+                const double mw = json_object_get_double_member(m, "width") / (sc > 0 ? sc : 1.0);
+                const double mh = json_object_get_double_member(m, "height") / (sc > 0 ? sc : 1.0);
+                if (cx >= mx && cx < mx + mw && cy >= my && cy < my + mh) {
+                    mon_x = mx; mon_y = my; mon_w = mw; mon_h = mh;
+                    scale = sc > 0 ? sc : 1.0;
+                    have_mon = true;
+                }
+            }
+            if (!have_mon && json_array_get_length(arr) > 0) { // fallback: first monitor
+                JsonObject* m = json_node_get_object(json_array_get_element(arr, 0));
+                const double sc = json_object_get_double_member(m, "scale");
+                mon_x = json_object_get_double_member(m, "x") / sc;
+                mon_y = json_object_get_double_member(m, "y") / sc;
+                mon_w = json_object_get_double_member(m, "width") / sc;
+                mon_h = json_object_get_double_member(m, "height") / sc;
+                scale = sc;
+                have_mon = true;
+            }
+        }
+    }
+    g_clear_error(&err);
+    g_object_unref(parser);
+
+    g_hypr.scale = have_mon ? scale : 1.0;
+    g_hypr.mon_w_log = have_mon ? static_cast<int>(mon_w) : 0;
+    g_hypr.mon_h_log = have_mon ? static_cast<int>(mon_h) : 0;
+    g_hypr.win_x = cx - mon_x; // j/clients at/size are logical px (see header)
+    g_hypr.win_y = cy - mon_y;
+    g_hypr.win_w = cw;
+    g_hypr.win_h = chh;
+    g_hypr.ok = true;
+}
+
+// ---------------------------------------------------------------------------
+// Strict auto-hide
+// ---------------------------------------------------------------------------
+bool visible_now() {
+    if (!g_hypr.ok || !g_hypr.have_mixxx) return false;              // (a)
+    if (g_hypr.mixxx_ws != g_hypr.active_ws) return false;           // (b)
+    if (now_ms() - g_last_udp_ms > kUdpTimeoutMs) return false;      // (c)
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Cairo painting
+// ---------------------------------------------------------------------------
+void rounded_rect(cairo_t* cr, double x, double y, double w, double h, double r) {
+    r = std::min(r, std::min(w, h) / 2.0);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
+    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
+    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
+
+// Soft outer glow (three widening, fading strokes) + crisp border.
+void draw_highlight(cairo_t* cr, double x, double y, double w, double h, Rgb c,
+                    double border_w) {
+    static const double kGlowW[3] = {16.0, 10.0, 5.0};
+    static const double kGlowA[3] = {0.05, 0.10, 0.18};
+    const double r = std::min(10.0, std::min(w, h) / 2.0);
+    for (int i = 0; i < 3; ++i) {
+        cairo_set_line_width(cr, kGlowW[i]);
+        cairo_set_source_rgba(cr, c.r, c.g, c.b, kGlowA[i]);
+        rounded_rect(cr, x, y, w, h, r);
+        cairo_stroke(cr);
+    }
+    cairo_set_line_width(cr, border_w);
+    cairo_set_source_rgba(cr, c.r, c.g, c.b, 1.0);
+    rounded_rect(cr, x, y, w, h, r);
+    cairo_stroke(cr);
 }
 
 std::string upper(std::string s) {
@@ -100,72 +476,205 @@ std::string upper(std::string s) {
     return s;
 }
 
-const char *dash_if_empty(const std::string &s) {
-    return s.empty() ? "\xe2\x80\x94" : s.c_str(); // em dash for boundaries
-}
-
-// ---------------------------------------------------------------------------
-// UI refresh (always called from the GLib main loop thread)
-// ---------------------------------------------------------------------------
-void apply_state() {
-    const HudState &s = g_state;
-
-    // 1) Deck badge (cyan D1 / orange D2 / purple master).
-    const char *deck_txt, *deck_col;
-    if (s.deck == 1) { deck_txt = "DECK 1"; deck_col = "#22d3ee"; }
-    else if (s.deck == 2) { deck_txt = "DECK 2"; deck_col = "#fb923c"; }
-    else { deck_txt = "MASTER"; deck_col = "#a78bfa"; }
-    char badge[64];
-    std::snprintf(badge, sizeof(badge),
-                  "<span foreground=\"%s\" weight=\"800\">%s</span>", deck_col, deck_txt);
-    gtk_label_set_markup(GTK_LABEL(g_deck_badge), badge);
-
-    // LARGE focused control name: "> PLAY D1 <" / "> FILTER D1  52% <".
-    const bool knob = s.kind == "knob";
-    char title[128];
-    if (knob)
-        std::snprintf(title, sizeof(title), "&gt; %s&#160;&#160;%d%% &lt;",
-                      upper(s.label).c_str(), s.pct);
-    else
-        std::snprintf(title, sizeof(title), "&gt; %s &lt;", upper(s.label).c_str());
-    gtk_label_set_markup(GTK_LABEL(g_title), title);
-
-    // Status / mode badge.
-    const char *status_txt, *status_col;
-    if (!s.connected) { status_txt = "WAITING FOR PAD"; status_col = "#facc15"; }
-    else if (s.x_loop) { status_txt = "X: LOOP SIZE"; status_col = "#fb923c"; }
-    else if (knob) { status_txt = "LIVE"; status_col = "#22d3ee"; }
-    else { status_txt = "PRESS A"; status_col = "#4ade80"; }
-    char status[96];
-    std::snprintf(status, sizeof(status),
-                  "<span foreground=\"%s\" weight=\"700\">[%s]</span>",
-                  status_col, status_txt);
-    gtk_label_set_markup(GTK_LABEL(g_status), status);
-
-    // 2) Level bar on knobs, action hint on buttons.
-    gtk_widget_set_visible(g_bar, knob);
-    gtk_widget_set_visible(g_hint, !knob);
-    if (knob) {
-        double frac = std::clamp(s.pct / 100.0, 0.0, 1.0);
-        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(g_bar), frac);
+// Dark translucent floating tag: label (+ mini level bar on knobs), hotcue /
+// button hints, or the loop-size mode. Docked above the box, below near top.
+void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
+              double bh, Rgb col) {
+    std::string text;
+    bool bar = false;
+    if (s.x_loop) {
+        text = "X: Loop Size";
+    } else if (s.kind == "knob") {
+        text = upper(s.label) + " " + std::to_string(s.pct) + "%";
+        bar = true;
+    } else if (s.id.find("_HC") != std::string::npos) {
+        text = "A: Press  R3: Clear";
+    } else {
+        text = "A: Press";
     }
 
-    // 3) Directional compass.
-    char compass[256];
-    std::snprintf(compass, sizeof(compass), "UP: %s   |   LEFT: %s   |   RIGHT: %s   |   DOWN: %s",
-                  dash_if_empty(upper(s.up)), dash_if_empty(upper(s.left)),
-                  dash_if_empty(upper(s.right)), dash_if_empty(upper(s.down)));
-    gtk_label_set_text(GTK_LABEL(g_compass), compass);
+    PangoLayout* layout = pango_cairo_create_layout(cr);
+    PangoFontDescription* desc = pango_font_description_from_string("Sans Bold 10");
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    pango_layout_set_text(layout, text.c_str(), -1);
+    int tw = 0, th = 0;
+    pango_layout_get_pixel_size(layout, &tw, &th);
 
-    // 4) Crossfader bar.
-    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(g_xfade_bar),
-                                  std::clamp(s.xfade / 127.0, 0.0, 1.0));
+    const double pad_x = 9.0, pad_y = 5.0, bar_gap = 3.0, bar_h = 4.0;
+    const double bar_w = std::max(static_cast<double>(tw), 56.0);
+    const double tag_w = std::max(static_cast<double>(tw), bar_w) + 2 * pad_x;
+    const double tag_h = th + (bar ? bar_gap + bar_h : 0.0) + 2 * pad_y;
+
+    double tx = bx + bw / 2.0 - tag_w / 2.0;
+    if (g_hypr.mon_w_log > 0)
+        tx = std::clamp(tx, 3.0, g_hypr.mon_w_log - tag_w - 3.0);
+    double ty = by - tag_h - 7.0;
+    if (ty < 2.0) ty = by + bh + 7.0; // near the top edge: dock below
+
+    rounded_rect(cr, tx, ty, tag_w, tag_h, 6.0);
+    cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.90);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 1.0);
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
+    cairo_stroke(cr);
+
+    cairo_set_source_rgb(cr, 0.96, 0.96, 0.97);
+    cairo_move_to(cr, tx + pad_x, ty + pad_y);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+
+    if (bar) {
+        const double byy = ty + pad_y + th + bar_gap;
+        rounded_rect(cr, tx + pad_x, byy, bar_w, bar_h, 2.0);
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.20);
+        cairo_fill(cr);
+        const double frac = std::clamp(s.pct / 100.0, 0.0, 1.0);
+        if (frac > 0.0) {
+            rounded_rect(cr, tx + pad_x, byy, bar_w * frac, bar_h, 2.0);
+            cairo_set_source_rgba(cr, col.r, col.g, col.b, 1.0);
+            cairo_fill(cr);
+        }
+    }
+}
+
+// Box top-left for a layout entry, in Cairo (logical) coordinates.
+void box_pos(const CtrlBox& b, double& x, double& y) {
+    x = g_hypr.win_x + (b.anchor == CtrlBox::LEFT
+                            ? b.dx
+                            : b.anchor == CtrlBox::CENTER
+                                  ? b.dx + g_hypr.win_w / 2.0
+                                  : b.dx + g_hypr.win_w);
+    y = g_hypr.win_y + b.dy;
+}
+
+void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
+    if (!visible_now()) return; // fully transparent canvas (auto-hide)
+    const HudState& s = g_state;
+    if (dbg()) {
+        static int n = 0;
+        if ((n++ & 31) == 0)
+            g_print("hud: +%llu draw #%d id=%s\n", now_ms(), n, s.id.c_str());
+    }
+    const auto it = g_layout.find(s.id);
+    if (dbg()) {
+        static int m = 0;
+        if ((m++ & 31) == 0) {
+            double dx0 = 0, dy0 = 0;
+            if (it != g_layout.end()) box_pos(it->second, dx0, dy0);
+            g_print("hud: +%llu box id='%s' found=%d at (%g,%g) win=(%g,%g %gx%g) udp=%llu ok=%d mix=%d ws=%d/%d\n",
+                    now_ms(), s.id.c_str(), it != g_layout.end(), dx0, dy0, g_hypr.win_x,
+                    g_hypr.win_y, g_hypr.win_w, g_hypr.win_h, g_last_udp_ms,
+                    g_hypr.ok, g_hypr.have_mixxx, g_hypr.mixxx_ws, g_hypr.active_ws);
+        }
+    }
+    if (it == g_layout.end()) return;
+
+    Rgb col = s.deck == 1 ? kCyan : s.deck == 2 ? kOrange : kPurple;
+    if (s.flash == "A" || s.flash == "B" || s.flash == "Y") col = kGreen;
+    const bool clr = s.event.rfind("CLR HC", 0) == 0;
+    const bool rst = s.event.rfind("RESET D", 0) == 0;
+    if (clr) col = kRed;
+    if (rst) col = kGold;
+
+    double bx, by;
+    box_pos(it->second, bx, by);
+    draw_highlight(cr, bx, by, it->second.w, it->second.h, col, kBorderPx);
+
+    // RESET D1/D2: all seven knobs of that deck light up gold simultaneously.
+    if (rst) {
+        static const char* kDeckKnobs[2][7] = {
+            {"D1_RATE", "D1_EQ_HIGH", "D1_EQ_MID", "D1_EQ_LOW", "D1_FILTER", "D1_GAIN", "D1_VOL"},
+            {"D2_RATE", "D2_EQ_HIGH", "D2_EQ_MID", "D2_EQ_LOW", "D2_FILTER", "D2_GAIN", "D2_VOL"},
+        };
+        const int deck = s.event[7] == '2' ? 1 : 0;
+        for (const char* kid : kDeckKnobs[deck]) {
+            const auto kit = g_layout.find(kid);
+            if (kit == g_layout.end()) continue;
+            double kx, ky;
+            box_pos(kit->second, kx, ky);
+            draw_highlight(cr, kx, ky, kit->second.w, kit->second.h, kGold, 2.0);
+        }
+    }
+
+    draw_tag(cr, s, bx, by, it->second.w, it->second.h, col);
 }
 
 // ---------------------------------------------------------------------------
-// UDP listener (non-blocking, GLib main-loop driven)
+// Window construction
 // ---------------------------------------------------------------------------
-gboolean on_udp(GIOChannel *src, GIOCondition, gpointer) {
+void apply_click_through(GtkWidget* win, gpointer) {
+    GdkSurface* surf = gtk_native_get_surface(GTK_NATIVE(win));
+    if (surf == nullptr) return;
+    if (dbg()) g_print("hud: surface %p realized/mapped\n", (void*)surf);
+    // Empty input region => every pointer event falls through to Mixxx.
+    // GDK takes ownership of the region; do not destroy it here.
+    gdk_surface_set_input_region(surf, cairo_region_create());
+}
+
+const char* kCss = "window { background: transparent; }\n";
+
+void on_activate(GtkApplication* app, gpointer) {
+    GtkCssProvider* css = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(css, kCss);
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+                                               GTK_STYLE_PROVIDER(css),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    GtkWidget* win = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(win), "xbox-dj-hud");
+    gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
+
+    // Full-monitor overlay: anchor all four edges, no margins, no exclusive
+    // zone, so Cairo (0,0) == monitor (0,0).
+    gtk_layer_init_for_window(GTK_WINDOW(win));
+    gtk_layer_set_layer(GTK_WINDOW(win), GTK_LAYER_SHELL_LAYER_OVERLAY);
+    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
+    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, 0);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_BOTTOM, 0);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_LEFT, 0);
+    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_RIGHT, 0);
+    gtk_layer_set_keyboard_mode(GTK_WINDOW(win), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+    gtk_layer_set_exclusive_zone(GTK_WINDOW(win), -1);
+
+    g_area = gtk_drawing_area_new();
+    gtk_widget_set_hexpand(g_area, TRUE);
+    gtk_widget_set_vexpand(g_area, TRUE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(g_area), on_draw, nullptr, nullptr);
+    gtk_window_set_child(GTK_WINDOW(win), g_area);
+
+    g_signal_connect(win, "realize", G_CALLBACK(apply_click_through), nullptr);
+    g_signal_connect(win, "map", G_CALLBACK(apply_click_through), nullptr);
+
+    check_layout();
+    gtk_window_present(GTK_WINDOW(win));
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+gboolean on_tick(gpointer) {
+    check_layout();
+    poll_hyprland();
+    const bool vis = visible_now();
+    if (vis != g_was_visible) {
+        g_was_visible = vis;
+        if (dbg() && g_area != nullptr)
+            g_print("hud: vis=%d alloc=%dx%d\n", vis,
+                    gtk_widget_get_width(g_area),
+                    gtk_widget_get_height(g_area));
+        if (dbg()) g_print("xbox-dj-hud: +%llu %s\n", now_ms(), vis ? "VISIBLE" : "hidden");
+        if (g_area != nullptr) gtk_widget_queue_draw(g_area);
+    }
+    if (vis && g_area != nullptr) gtk_widget_queue_draw(g_area); // live level bar
+    return G_SOURCE_CONTINUE;
+}
+
+gboolean on_udp(GIOChannel* src, GIOCondition, gpointer) {
     const gint fd = g_io_channel_unix_get_fd(src);
     char buf[1024];
     for (;;) {
@@ -173,7 +682,9 @@ gboolean on_udp(GIOChannel *src, GIOCondition, gpointer) {
         if (n <= 0) break; // EAGAIN or closed: keep watching
         buf[n] = '\0';
         parse_state(buf);
-        apply_state();
+        g_last_udp_ms = now_ms();
+        if (dbg()) g_print("hud: +%llu udp id='%s'\n", g_last_udp_ms, g_state.id.c_str());
+        if (g_area != nullptr) gtk_widget_queue_draw(g_area);
     }
     return G_SOURCE_CONTINUE;
 }
@@ -181,120 +692,6 @@ gboolean on_udp(GIOChannel *src, GIOCondition, gpointer) {
 gboolean on_signal(gpointer app) {
     g_application_quit(G_APPLICATION(app));
     return G_SOURCE_CONTINUE;
-}
-
-// ---------------------------------------------------------------------------
-// Window construction
-// ---------------------------------------------------------------------------
-void on_realize(GtkWidget *win, gpointer) {
-    // Click-through: an EMPTY input region makes every pointer event fall
-    // through to the windows underneath (Mixxx).
-    GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(win));
-    if (surf == nullptr) return;
-    cairo_region_t *empty = cairo_region_create();
-    gdk_surface_set_input_region(surf, empty);
-    cairo_region_destroy(empty);
-}
-
-GtkWidget *make_progress_bar(double frac) {
-    GtkWidget *bar = gtk_progress_bar_new();
-    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), frac);
-    gtk_widget_set_valign(bar, GTK_ALIGN_CENTER);
-    gtk_widget_set_hexpand(bar, TRUE);
-    return bar;
-}
-
-const char *kCss =
-    "window { background: transparent; }\n"
-    ".pill {\n"
-    "  background: rgba(16, 18, 24, 0.86);\n"
-    "  border: 1px solid rgba(255, 255, 255, 0.14);\n"
-    "  border-radius: 16px;\n"
-    "  padding: 10px 20px;\n"
-    "}\n"
-    ".title { font-size: 21px; font-weight: 800; color: #f4f4f5; }\n"
-    ".compass { font-family: monospace; font-size: 13px; color: #a1a1aa; }\n"
-    ".hint { color: #4ade80; font-weight: 700; }\n"
-    ".xfade-side { color: #d4d4d8; font-weight: 700; }\n"
-    "progressbar trough { background: rgba(255, 255, 255, 0.10); min-height: 10px;"
-    " border-radius: 6px; }\n"
-    "progressbar progress { background: #22d3ee; border-radius: 6px; min-height: 10px; }\n";
-
-void on_activate(GtkApplication *app, gpointer) {
-    // LateNight-ish dark theme for the pill (display exists once activated).
-    GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_string(css, kCss);
-    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
-                                               GTK_STYLE_PROVIDER(css),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
-
-    GtkWidget *win = gtk_application_window_new(app);
-    gtk_window_set_title(GTK_WINDOW(win), "xbox-dj-hud");
-    gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
-    gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
-
-    // Layer-shell: top overlay, no keyboard grab, no exclusive zone.
-    gtk_layer_init_for_window(GTK_WINDOW(win));
-    gtk_layer_set_layer(GTK_WINDOW(win), GTK_LAYER_SHELL_LAYER_OVERLAY);
-    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
-    // Left+right anchors stretch the surface so the pill can center itself.
-    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
-    gtk_layer_set_anchor(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
-    gtk_layer_set_margin(GTK_WINDOW(win), GTK_LAYER_SHELL_EDGE_TOP, 8);
-    gtk_layer_set_keyboard_mode(GTK_WINDOW(win), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
-    gtk_layer_set_exclusive_zone(GTK_WINDOW(win), 0);
-    g_signal_connect(win, "realize", G_CALLBACK(on_realize), nullptr);
-
-    // Dark translucent pill (LateNight style).
-    GtkWidget *pill = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_add_css_class(pill, "pill");
-    gtk_widget_set_halign(pill, GTK_ALIGN_CENTER);
-    gtk_widget_set_valign(pill, GTK_ALIGN_START);
-    gtk_window_set_child(GTK_WINDOW(win), pill);
-
-    // Row 1: deck badge + title + status.
-    GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-    gtk_widget_set_margin_start(header, 4);
-    gtk_widget_set_margin_end(header, 4);
-    g_deck_badge = gtk_label_new(nullptr);
-    g_title = gtk_label_new(nullptr);
-    gtk_widget_add_css_class(g_title, "title");
-    gtk_label_set_xalign(GTK_LABEL(g_title), 0.0f);
-    g_status = gtk_label_new(nullptr);
-    gtk_box_append(GTK_BOX(header), g_deck_badge);
-    gtk_box_append(GTK_BOX(header), g_title);
-    gtk_box_append(GTK_BOX(header), g_status);
-    gtk_box_append(GTK_BOX(pill), header);
-
-    // Row 2: knob level bar OR button action hint.
-    g_bar = make_progress_bar(0.5);
-    g_hint = gtk_label_new("A = Trigger");
-    gtk_widget_add_css_class(g_hint, "hint");
-    gtk_box_append(GTK_BOX(pill), g_bar);
-    gtk_box_append(GTK_BOX(pill), g_hint);
-
-    // Row 3: directional compass.
-    g_compass = gtk_label_new(nullptr);
-    gtk_widget_add_css_class(g_compass, "compass");
-    gtk_label_set_xalign(GTK_LABEL(g_compass), 0.0f);
-    gtk_box_append(GTK_BOX(pill), g_compass);
-
-    // Row 4: crossfader D1 <-> D2.
-    GtkWidget *xfade_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *d1 = gtk_label_new("D1");
-    gtk_widget_add_css_class(d1, "xfade-side");
-    GtkWidget *d2 = gtk_label_new("D2");
-    gtk_widget_add_css_class(d2, "xfade-side");
-    g_xfade_bar = make_progress_bar(64.0 / 127.0);
-    gtk_widget_set_size_request(g_xfade_bar, 220, -1);
-    gtk_box_append(GTK_BOX(xfade_row), d1);
-    gtk_box_append(GTK_BOX(xfade_row), g_xfade_bar);
-    gtk_box_append(GTK_BOX(xfade_row), d2);
-    gtk_box_append(GTK_BOX(pill), xfade_row);
-
-    apply_state();
-    gtk_window_present(GTK_WINDOW(win));
 }
 
 int udp_socket() {
@@ -306,7 +703,7 @@ int udp_socket() {
     addr.sin_family = AF_INET;
     addr.sin_port = htons(static_cast<std::uint16_t>(kHudPort));
     ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-    if (::bind(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) < 0) {
+    if (::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
         ::close(fd);
         return -1;
     }
@@ -315,7 +712,7 @@ int udp_socket() {
 
 } // namespace
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
     const int fd = udp_socket();
     if (fd < 0) {
         std::fprintf(stderr, "xbox-dj-hud: cannot bind UDP 127.0.0.1:%d\n", kHudPort);
@@ -323,13 +720,14 @@ int main(int argc, char **argv) {
     }
     // g_io_add_watch (not g_unix_fd_add): the callback receives the channel,
     // from which we recover the fd.
-    GIOChannel *udp_chan = g_io_channel_unix_new(fd);
+    GIOChannel* udp_chan = g_io_channel_unix_new(fd);
     g_io_add_watch(udp_chan, G_IO_IN, on_udp, nullptr);
 
-    GtkApplication *app = gtk_application_new("org.xboxdj.hud", G_APPLICATION_NON_UNIQUE);
+    GtkApplication* app = gtk_application_new("org.xboxdj.hud", G_APPLICATION_NON_UNIQUE);
     g_unix_signal_add(SIGINT, on_signal, app);
     g_unix_signal_add(SIGTERM, on_signal, app);
     g_signal_connect(app, "activate", G_CALLBACK(on_activate), nullptr);
+    g_timeout_add(kPollMs, on_tick, nullptr);
 
     const int rc = g_application_run(G_APPLICATION(app), argc, argv);
     g_object_unref(app);

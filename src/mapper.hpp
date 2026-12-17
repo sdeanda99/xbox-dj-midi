@@ -1,11 +1,12 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.2: 37-node explicit spatial graph (Mixxx LateNight layout).
+// Spatial Console v3.3: 37-node explicit spatial graph (Mixxx LateNight layout).
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner; A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
 // Y = Sync + jump cursor to the active deck's Sync node;
 // D-Pad Left/Right, L3, Back, Start = instant zone jumps;
-// LB/RB polar-mirror jumps; LT/RT always-on crossfader.
+// LB/RB tap-on-release polar-mirror jumps; LB+RB+R3 = ultimate active-deck
+// reset (all 7 deck knobs incl. Volume); LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
 #include <array>
@@ -104,6 +105,11 @@ bool y_held() const { return hold_y_.held; }    // Sync held (HUD indicator)
 bool x_held() const { return x_held_; }         // X held (loop-size mode HUD)
 // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
 int knob_value(int ch, int cc) const;
+// Last recorded high-level event ("RESET D1", "CLR HC1" ...); "" if none.
+// event_seq() increments on every recorded event so consumers can detect
+// fresh events without missing repeats of the same string.
+const std::string& last_event() const { return last_event_; }
+std::uint64_t event_seq() const { return event_seq_; }
 const MapperConfig& config() const { return cfg_; }
 // Neighbor queries (HUD compass / UDP broadcast): axis 1 = x, 2 = y;
 // sign -1 = up/left, +1 = down/right. CROSSFADER up follows active_deck.
@@ -132,6 +138,7 @@ void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>
 void emit_loop_size(std::vector<MidiEvent>& out, int sign); // -1 double, +1 halve
 void set_focused(NodeId n); // updates active_deck when the node belongs to a deck
 void move_nav(int axis, int sign);
+void record_event(std::string e) { last_event_ = std::move(e); ++event_seq_; }
 static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
 
 MapperConfig cfg_;
@@ -159,13 +166,26 @@ int loop_timer_ms_ = 0;        // loop-size repeat timer (nav cadence)
 
 bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 
-// Edge trackers for A / LB / RB / R3 / X / Y / zone-jump buttons.
-bool prev_a_ = false, prev_lb_ = false, prev_rb_ = false, prev_r3_ = false;
+// LB / RB tap-on-release state: held flags + the LB+RB chord latch that
+// suppresses mirror jumps after an Ultimate Reset (LB+RB+R3).
+bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
+
+// Edge trackers for A / R3 / X / Y / zone-jump buttons.
+bool prev_a_ = false, prev_r3_ = false;
 bool prev_x_ = false, prev_y_ = false;
 bool prev_start_ = false, prev_back_ = false, prev_l3_ = false;
 bool prev_dpad_left_ = false, prev_dpad_right_ = false;
 
 // Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
 std::array<KnobState, 3 * 16> knobs_{};
+
+// Telemetry: last high-level event string + monotonically increasing counter.
+std::string last_event_;
+std::uint64_t event_seq_ = 0;
 };
+
+// Exact enum-name string for every node ("D1_CUE" .. "D2_START"); "" if out
+// of range. Used by the HUD UDP telemetry ("id" field).
+const char* node_id_str(NodeId n);
+
 } // namespace xboxdj

@@ -1,4 +1,4 @@
-# xbox-dj-midi — Spatial Console v3.2
+# xbox-dj-midi — Spatial Console v3.3
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
@@ -36,8 +36,9 @@ ctest --test-dir build --output-on-failure
 xbox-dj-start
 ```
 
-`xbox-dj-start` also launches **xbox-dj-hud** (Wayland only) — a native
-always-on-top, click-through status pill; see *HUD overlay* below.
+`xbox-dj-start` also launches **xbox-dj-hud** (Wayland only) — a fullscreen
+click-through overlay that draws a glowing border box around the focused
+control directly on the Mixxx window; see *HUD overlay* below.
 
 ## The spatial console (37 nodes)
 
@@ -104,15 +105,16 @@ active deck):
 |-------|--------|
 | **Left Stick** | Always-on spatial navigation: one step per fresh deflection / direction change, then continuous repeat (380 ms initial delay, 160 ms cadence) along exact graph edges; clamps at boundaries. Never turns knobs. |
 | **Right Stick** | Master knob turner: turns only the focused KNOB (stick up = increase; horizontal knobs use right/left). Latched 0..127, emitted only on integer change; value persists when you leave the node. Never moves the cursor. |
-| **R3** (stick click) | Reset the focused KNOB to its default (64; Volume = 100) and force-emit its CC. Silent on BTN nodes. |
+| **R3** (stick click) | On a focused KNOB: reset it to its default (64; Volume = 100) and force-emit its CC. On a focused hotcue (Hc1–Hc4): clear that hotcue (notes 51–54). Silent on other BTN nodes. |
 | **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. |
 | **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). |
 | **Y** | Instant sync toggle on the active deck, and jumps the cursor to that deck's Sync node. |
 | **X** | Tap (release): load-selected-track on the active deck. Hold: Left Stick up/down sizes the loop (double / halve, 380 ms initial, 160 ms repeat) — the cursor never moves while X is held, and no Load fires on release. |
-| **LB / RB** | Polar-opposite mirror jump, same row: LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). |
+| **LB / RB** | Polar-opposite mirror jump **on release** (tap): LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). |
+| **LB + RB + R3** | Ultimate Active-Deck Reset: resets all 7 knobs of the active deck (EQ/filter/gain/rate → 64, Volume → 100), force-emits every CC, and suppresses both mirror jumps until the bumpers are released. |
 | **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. |
 | **D-pad ↑ / ↓** | Library browse up / down (ch2 notes 44 / 45). |
-| **D-pad ← / →** (M1 / M2) | Instant zone jump: Gain of the active deck / Play of the active deck. |
+| **D-pad ← / →** (M1 / M2) | Instant zone jump: Volume of the active deck / Play of the active deck. |
 | **L3** (stick click) | Instant zone jump: Hotcue 1 of the active deck. |
 | **Back** | Instant zone jump: Filter of the active deck. |
 | **Start** | Instant zone jump: Crossfader (active deck unchanged). |
@@ -126,34 +128,56 @@ into `1` and the release into `0`, so a hotcue or cue can never stick on.
 Play / Sync / PFL / Load / Loop / Start are press-only toggles and bind
 NoteOn alone.
 
-## HUD overlay (xbox-dj-hud)
+## HUD overlay (xbox-dj-hud) — Turn B: glowing border box on the GUI
 
-On Wayland, `xbox-dj-start` also launches **xbox-dj-hud**: a native GTK4
-layer-shell pill that stays on top of Mixxx while letting every mouse click
-pass straight through to the deck underneath. It shows:
+On Wayland (Hyprland), `xbox-dj-start` also launches **xbox-dj-hud**: a
+fullscreen, transparent, click-through GTK4 layer-shell overlay that draws
+the focused control's highlight **directly on the Mixxx LateNight window** —
+every mouse click still falls through to the deck underneath.
 
-- the **active deck** badge (cyan D1 / orange D2) and the **focused control**
-  with its live value (`> FILTER D1 52% <`),
-- the current mode (`[PRESS A]` / `[X: LOOP SIZE]` / `[LIVE]`),
-- a 4-way **direction compass** — the exact next node in each direction, so
-  you can plan a move before touching the stick,
-- the crossfader bar (D1 ←→ D2).
+- **Glowing border box**: a soft outer glow (three fading strokes) plus a
+  crisp 2.75 px rounded-rect border around the focused control of the
+  37-node graph. Colors: cyan `#22d3ee` D1, orange `#fb923c` D2, purple
+  `#a78bfa` master; green `#4ade80` while A/B/Y is held, red `#f87171` on
+  hotcue clear, gold `#facc15` on deck reset (all seven knobs of that deck
+  light up simultaneously).
+- **Floating tag**: a compact dark translucent tag docks just above the
+  highlight box with the live value — `VOL D1 79%` plus a mini level bar on
+  knobs, `A: Press  R3: Clear` on hotcues, `A: Press` on other buttons, and
+  `X: Loop Size` while X is held.
+- **Window tracking**: the Mixxx window rect is polled every ~120 ms from
+  the Hyprland IPC socket (`j/activeworkspace` + `j/clients` +
+  `j/monitors`), so the highlight follows Mixxx across monitors and
+  workspaces.
+- **Strict 2 s auto-hide**: the overlay draws completely transparent
+  whenever ANY of these holds — (a) no mapped `org.mixxx.Mixxx` client
+  exists (Mixxx not running), (b) Mixxx is on another workspace, (c) no UDP
+  state packet from xbox-dj-midi arrived in the last **2000 ms**. No stuck
+  overlays.
+- **Layout config**: `~/.config/xbox-dj-midi/hud_layout.json` maps all 37
+  control ids to boxes in logical px relative to the Mixxx window
+  (`{"D1_VOL": {"anchor":"left"|"center"|"right","dx":..,"dy":..,"w":..,"h":..}}`,
+  anchors: `left` → `win_x+dx`, `center` → `win_x+win_w/2+dx`,
+  `right` → `win_x+win_w+dx`). The file is reloaded automatically on mtime
+  change, so the layout can be calibrated without restarting the overlay.
 
 The bridge broadcasts a compact JSON snapshot over UDP to `127.0.0.1:45821`
 whenever the focused node, knob value, crossfader, deck, or button state
-changes (plus a ~1 Hz heartbeat); the overlay listens non-blocking on the
-GLib main loop. On X11 or headless the overlay simply stays dark — the
-terminal dashboard (`--monitor`) remains available.
+changes (plus a ~1 Hz heartbeat and a 700 ms echo of high-level events such
+as `RESET D1` / `CLR HC1`); the overlay listens non-blocking on the GLib
+main loop. On X11 or headless the overlay simply stays dark — the terminal
+dashboard (`--monitor`) remains available.
 
-## MIDI layout (57 bindings)
+## MIDI layout (65 bindings)
 
 | Channel | Notes | CCs |
 |---------|-------|-----|
-| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
+| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start, 51–54 hotcue clear | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate |
 | Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
 | Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
 
-\* dual-bound NoteOn + NoteOff.
+\* dual-bound NoteOn + NoteOff. Hotcue clear (51–54, `0x33`–`0x36`) is NoteOn-only:
+R3 on a focused hotcue emits a one-shot clear pulse.
 
 ## Configuration
 
@@ -170,6 +194,9 @@ terminal dashboard (`--monitor`) remains available.
 }
 ```
 
+The HUD's 37 control boxes live in `~/.config/xbox-dj-midi/hud_layout.json`
+(reloaded automatically on mtime change) — see *HUD overlay*.
+
 ## Mixxx 2.5 setup
 
 1. Start Mixxx → *Preferences → Controllers*.
@@ -182,7 +209,7 @@ terminal dashboard (`--monitor`) remains available.
 
 ```bash
 xbox-dj-midi --check-device   # gamepad / dongle / ALSA port report, exits 0
-xbox-dj-midi --self-test      # 46-check synthetic run on the real ALSA port
+xbox-dj-midi --self-test      # 50-check synthetic run on the real ALSA port
 xbox-dj-midi --monitor        # live 2D console dashboard (q / Ctrl-C to quit)
 xbox-dj-midi --verbose        # plain-text MIDI stream instead of dashboard
 ```
@@ -200,11 +227,12 @@ dongle stuck in idle (receiver-update) mode and prints recovery steps
 | `src/usb_probe.*` | Device/dongle diagnostics |
 | `src/hud_tx.*` | Non-blocking UDP state broadcaster (127.0.0.1:45821) for the HUD |
 | `src/hud_overlay.cpp` | Native Wayland always-on-top click-through HUD (`xbox-dj-hud`, GTK4 layer-shell) |
-| `src/self_test.cpp` | 46-check spatial self-test on the real ALSA port |
+| `src/self_test.cpp` | 50-check spatial self-test on the real ALSA port |
 | `src/main.cpp` | 2D console dashboard, `--check-device`, `--verbose` |
-| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (57 bindings) |
+| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (65 bindings) |
 | `mixxx/Xbox_DJ_MIDI.midi.js` | Mixxx controller script |
 | `config/config.json` | Default tuning incl. nav timing |
+| `config/hud_layout.json` | 37 HUD control boxes (logical px vs. Mixxx window) for `xbox-dj-hud` |
 | `scripts/xbox-dj-start` | Run bridge + HUD + Mixxx with clean shutdown |
 | `scripts/install-system.sh` | One-time Mixxx + udev install (sudo) |
 | `scripts/verify_e2e.py` | Full closed-loop verification (ctest + ALSA capture + mapping test) |

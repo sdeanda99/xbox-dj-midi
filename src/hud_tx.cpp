@@ -38,6 +38,17 @@ void HudTx::tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
     const int pct = value * 100 / 127;
     const int xfade = mapper.knob_value(2, 8);
 
+    // Timed event window: a fresh mapper event (event_seq changed) is echoed
+    // for ~700 ms, then the "event" field goes back to "".
+    if (mapper.event_seq() != seen_event_seq_) {
+        seen_event_seq_ = mapper.event_seq();
+        if (!mapper.last_event().empty()) {
+            event_ = mapper.last_event();
+            event_until_ms_ = now_ms + kHudEventWindowMs;
+        }
+    }
+    const bool event_active = now_ms < event_until_ms_;
+
     // Dynamic neighbor labels; CROSSFADER up resolves through Mapper::up_of.
     auto label_of = [&mapper](NodeId n) -> const char* {
         return n == kNodeNone ? "" : kNodes[n].label;
@@ -47,14 +58,17 @@ void HudTx::tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
     const char* left = label_of(mapper.neighbor(f.id, 1, -1));
     const char* right = label_of(mapper.neighbor(f.id, 1, +1));
 
-    char json[512];
+    char json[640];
     std::snprintf(json, sizeof(json),
-                  "{\"connected\":%s,\"deck\":%d,\"label\":\"%s\",\"kind\":\"%s\","
-                  "\"value\":%d,\"pct\":%d,\"xfade\":%d,\"x_loop\":%s,\"flash\":\"%s\","
+                  "{\"connected\":%s,\"deck\":%d,\"id\":\"%s\",\"label\":\"%s\","
+                  "\"kind\":\"%s\",\"value\":%d,\"pct\":%d,\"xfade\":%d,"
+                  "\"x_loop\":%s,\"flash\":\"%s\",\"event\":\"%s\","
                   "\"up\":\"%s\",\"down\":\"%s\",\"left\":\"%s\",\"right\":\"%s\"}",
-                  gamepad_ok ? "true" : "false", mapper.active_deck(), f.label,
+                  gamepad_ok ? "true" : "false", mapper.active_deck(),
+                  node_id_str(f.id), f.label,
                   f.knob ? "knob" : "btn", value, pct, xfade,
                   mapper.x_held() ? "true" : "false", flash ? flash : "",
+                  event_active ? event_.c_str() : "",
                   up, down, left, right);
 
     const std::string payload{json};

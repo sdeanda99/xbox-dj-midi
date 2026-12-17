@@ -4,6 +4,7 @@
 // HUD is listening the sends are silently dropped (ECONNREFUSED on loopback
 // UDP is ignored) — zero impact on the MIDI path.
 #pragma once
+#include <cstdint>
 #include <string>
 #include "mapper.hpp"
 
@@ -12,6 +13,8 @@ namespace xboxdj {
 constexpr const char* kHudHost = "127.0.0.1";
 constexpr int kHudPort = 45821;
 constexpr unsigned long long kHudHeartbeatMs = 1000;
+// High-level events ("RESET D1", "CLR HC1" ...) stay visible this long.
+constexpr unsigned long long kHudEventWindowMs = 700;
 
 class HudTx {
 public:
@@ -31,6 +34,11 @@ private:
     int fd_ = -1;
     std::string last_;
     unsigned long long last_send_ms_ = 0;
+    // Timed event tracking: the mapper's event_seq() detects fresh events;
+    // the last one is echoed in "event" for ~700 ms, then cleared.
+    std::uint64_t seen_event_seq_ = 0;
+    std::string event_;
+    unsigned long long event_until_ms_ = 0;
     void send(const std::string& json);
 };
 

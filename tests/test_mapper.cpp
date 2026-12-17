@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3.2 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.3 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -19,8 +19,10 @@ using xboxdj::NodeId;
 using xboxdj::kNodes;
 
 static int g_failures = 0;
+static int g_checks = 0;
 
 static void check(bool cond, const std::string& what) {
+    ++g_checks;
     if (!cond) {
         std::printf("  FAIL: %s\n", what.c_str());
         ++g_failures;
@@ -277,13 +279,19 @@ static void test_b_y_x() {
     g.b = true;
     run_col(m, g, 1);
     g.lb = true;
-    run_col(m, g, 1); // D1_CUE deck 1 -> stays (LB only jumps deck 2 / master)
-    check(m.active_deck() == 1, "LB on deck 1 stays (B still ch0)");
-    g.lb = false;
+    run_col(m, g, 1); // LB press on deck 1: stays (tap-on-release, deck 1 no-op)
+    check(m.active_deck() == 1, "LB press on deck 1 stays (B still ch0)");
+    g = GamepadInput{};
+    g.b = true;
+    run_col(m, g, 1); // LB release on deck 1: stays
+    check(m.active_deck() == 1, "LB release on deck 1 stays");
     g.rb = true;
-    run_col(m, g, 1); // RB mirror: D1_CUE -> D2_CUE, deck flips to 2
-    check(m.active_deck() == 2 && m.focused() == xboxdj::D2_CUE, "RB flipped deck mid-hold");
-    g.rb = false;
+    run_col(m, g, 1); // RB press: no jump yet (tap-on-release)
+    check(m.focused() == xboxdj::D1_CUE, "RB press does not jump yet");
+    g = GamepadInput{};
+    g.b = true;
+    run_col(m, g, 1); // RB release: D1_CUE -> D2_CUE, deck flips to 2
+    check(m.active_deck() == 2 && m.focused() == xboxdj::D2_CUE, "RB tap flipped deck mid-hold");
     g.b = false;
     evs = run_col(m, g, 2);
     check(count_note(evs, MidiEvent::Type::NoteOff, 0, 46) == 1 &&
@@ -386,7 +394,7 @@ static void test_zone_jumps() {
     GamepadInput g;
     g.dpad_left = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_GAIN && m.active_deck() == 1, "M1/Left -> Gain D1 (deck 1)");
+    check(m.focused() == xboxdj::D1_VOL && m.active_deck() == 1, "M1/Left -> Vol D1 (deck 1)");
     g = GamepadInput{};
     g.dpad_right = true;
     run_col(m, g, 1);
@@ -409,7 +417,7 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.dpad_left = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_GAIN, "M1/Left -> Gain D2");
+    check(m.focused() == xboxdj::D2_VOL, "M1/Left -> Vol D2");
     g = GamepadInput{};
     g.dpad_right = true;
     run_col(m, g, 1);
@@ -431,7 +439,7 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.dpad_left = true;
     auto evs = run_col(m, g, 5);
-    check(evs.empty() && m.focused() == xboxdj::D2_GAIN,
+    check(evs.empty() && m.focused() == xboxdj::D2_VOL,
     "zone jump is edge-only (held = one jump, silent)");
     // Y jumps to the active deck's Sync node.
     ensure_deck(m, 1);
@@ -478,7 +486,7 @@ static void test_start_nodes() {
     evs = run_col(m, g, 2);
     check(count_note(evs, MidiEvent::Type::NoteOff, 0, 50) == 1,
           "A release -> NoteOff ch0 50");
-    // Deck 2: same wiring + mirror jumps (RB from D1_START, LB from D2_START).
+    // Deck 2: same wiring + mirror taps (RB from D1_START, LB from D2_START).
     check(walk_to(m, xboxdj::D2_CUE), "walk to Cue D2");
     feed(m, right, 1);
     feed(m, GamepadInput{}, 1);
@@ -487,51 +495,190 @@ static void test_start_nodes() {
     g = GamepadInput{};
     g.rb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_START, "RB on Start D1 -> mirror Start D2");
     g = GamepadInput{};
+    run_col(m, g, 1); // RB tap: jump fires on release
+    check(m.focused() == xboxdj::D2_START, "RB tap on Start D1 -> mirror Start D2");
     g.lb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_START, "LB on Start D2 -> mirror Start D1");
+    g = GamepadInput{};
+    run_col(m, g, 1); // LB tap: jump fires on release
+    check(m.focused() == xboxdj::D1_START, "LB tap on Start D2 -> mirror Start D1");
 }
 
+// v3.3: mirror jumps fire on TAP (release), never on press or while held.
 static void test_lb_rb_mirror() {
     Mapper m;
-    // Master (deck 0): LB -> Vol D1, RB -> Vol D2.
+    // Master (deck 0): LB tap -> Vol D1, RB tap -> Vol D2.
     check(m.focused() == xboxdj::CROSSFADER, "mirror test starts on Crossfader");
     GamepadInput g;
     g.lb = true;
-    run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_VOL && m.active_deck() == 1, "LB on master -> Vol D1");
+    run_col(m, g, 2);
+    check(m.focused() == xboxdj::CROSSFADER, "LB press alone does not jump (tap-on-release)");
     g = GamepadInput{};
+    run_col(m, g, 1); // release -> jump
+    check(m.focused() == xboxdj::D1_VOL && m.active_deck() == 1, "LB tap on master -> Vol D1");
     g.rb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_VOL && m.active_deck() == 2, "RB on deck 1? no: master? -> Vol D2");
-    // Deck 2: LB jumps to the mirror; deck 1 stays under LB.
     g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_VOL && m.active_deck() == 2, "RB tap on deck 1 -> mirror Vol D2");
+    // Deck 2: LB tap jumps to the mirror; deck 1 stays under LB tap.
     g.lb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_VOL, "LB on deck 2 -> mirror Vol D1");
     g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_VOL, "LB tap on deck 2 -> mirror Vol D1");
     g.lb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_VOL, "LB on deck 1 stays");
-    // Deck 1: RB jumps to the mirror; deck 2 stays under RB.
     g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_VOL, "LB tap on deck 1 stays");
+    // Deck 1: RB tap jumps to the mirror; deck 2 stays under RB tap.
     g.rb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_VOL, "RB on deck 1 -> mirror Vol D2");
     g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_VOL, "RB tap on deck 1 -> mirror Vol D2");
     g.rb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_VOL, "RB on deck 2 stays");
-    // Mirror is edge-triggered: holding LB does not re-jump.
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_VOL, "RB tap on deck 2 stays");
+    // Tap-on-release: holding LB never jumps; the release fires it once.
     walk_to(m, xboxdj::D2_CUE);
-    g = GamepadInput{};
     g.lb = true;
     run_col(m, g, 5);
-    check(m.focused() == xboxdj::D1_CUE, "LB edge jump D2_CUE -> D1_CUE");
-    g.lb = false;
+    check(m.focused() == xboxdj::D2_CUE, "LB held: no jump while held");
+    g = GamepadInput{};
     run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_CUE, "LB release jump D2_CUE -> D1_CUE");
+}
+
+// v3.3: LB+RB chord + R3 = ultimate active-deck reset (all 7 knobs incl.
+// Volume); the chord latches so bumper releases never mirror-jump.
+static void test_bumper_chord_reset() {
+    Mapper m;
+    ensure_deck(m, 1);
+    // Move deck 1 knobs off their defaults.
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
+    GamepadInput g;
+    g.righty = -1.0f;
+    run_col(m, g, 10); // EQ high up
+    walk_to(m, xboxdj::D1_VOL);
+    g = GamepadInput{};
+    g.righty = 1.0f;
+    run_col(m, g, 10); // vol down
+    check(m.knob_value(0, 2) != 64 && m.knob_value(0, 7) != 100,
+          "deck 1 knobs moved off defaults");
+    // LB+RB chord: held bumpers alone never mirror-jump.
+    g = GamepadInput{}; // stick centered: the reset must not be re-twisted
+    g.lb = true;
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_VOL, "LB+RB chord held: no mirror jump on press");
+    // +R3 rising edge: reset all 7 deck-1 knobs, force-emit, event RESET D1.
+    g.r3 = true;
+    auto evs = run_col(m, g, 2); // frame 1: chord reset; frame 2: held, silent
+    check(m.knob_value(0, 2) == 64 && m.knob_value(0, 3) == 64 &&
+              m.knob_value(0, 4) == 64 && m.knob_value(0, 5) == 64 &&
+              m.knob_value(0, 1) == 64 && m.knob_value(0, 10) == 64 &&
+              m.knob_value(0, 7) == 100,
+          "LB+RB+R3 resets all 7 deck 1 knobs (Vol = 100)");
+    check(cc_values(evs, 0, 1).size() == 1 && cc_values(evs, 0, 2).size() == 1 &&
+              cc_values(evs, 0, 3).size() == 1 && cc_values(evs, 0, 4).size() == 1 &&
+              cc_values(evs, 0, 5).size() == 1 && cc_values(evs, 0, 10).size() == 1 &&
+              cc_values(evs, 0, 7).size() == 1,
+          "chord reset force-emits each of the 7 CCs exactly once");
+    check(!cc_values(evs, 0, 2).empty() && cc_values(evs, 0, 2).front() == 64 &&
+              cc_values(evs, 0, 7).front() == 100,
+          "chord reset CC values: knobs 64, Vol 100");
+    check(m.last_event() == "RESET D1", "RESET D1 event recorded");
+    // Chord latch: releasing either bumper never mirror-jumps. RB release on
+    // deck 1 would normally mirror to Vol D2 — it must stay put.
+    g = GamepadInput{};
+    g.lb = true;
+    g.rb = true;
+    run_col(m, g, 1); // hold chord again (R3 released)
+    g.rb = false;
+    run_col(m, g, 1); // RB release while chord latched: suppressed
+    check(m.focused() == xboxdj::D1_VOL, "chord suppresses RB mirror jump");
+    g = GamepadInput{};
+    run_col(m, g, 1); // LB release: suppressed too; latch clears at frame end
+    check(m.focused() == xboxdj::D1_VOL, "chord suppresses LB mirror jump");
+    // After both bumpers release, plain taps mirror again.
+    walk_to(m, xboxdj::D2_CUE);
+    g.lb = true;
+    run_col(m, g, 1);
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_CUE, "mirror taps work again after chord release");
+    // Deck 2: chord resets ch1 knobs; single-node R3 is skipped that frame.
+    ensure_deck(m, 2);
+    check(walk_to(m, xboxdj::D2_EQ_HIGH), "walk to HiEq D2");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 10);
+    check(m.knob_value(1, 2) != 64, "deck 2 knob moved off default");
+    g = GamepadInput{}; // stick centered: the reset must not be re-twisted
+    g.lb = true;
+    g.rb = true;
+    run_col(m, g, 1);
+    g.r3 = true;
+    evs = run_col(m, g, 2);
+    check(m.knob_value(1, 2) == 64 && m.knob_value(1, 7) == 100 &&
+              m.knob_value(1, 10) == 64,
+          "LB+RB+R3 resets deck 2 knobs");
+    check(m.last_event() == "RESET D2", "RESET D2 event recorded");
+    // Focused D2_EQ_HIGH would double-emit CC 2 if single-node R3 also fired.
+    check(cc_values(evs, 1, 2).size() == 1, "chord frame skips single-node R3 emit");
+    // Latch cleared: plain R3 resets the focused knob again.
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.r3 = true;
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 2).size() == 1, "plain R3 still resets after chord");
+}
+
+// v3.3: R3 on a focused hotcue node clears it (notes 51..54, deck channel).
+static void test_r3_hotcue_clear() {
+    Mapper m;
+    struct HcCase { NodeId node; int ch; int note; const char* event; };
+    const HcCase cases[] = {
+        {xboxdj::D1_HC1, 0, 51, "CLR HC1"},
+        {xboxdj::D1_HC2, 0, 52, "CLR HC2"},
+        {xboxdj::D1_HC3, 0, 53, "CLR HC3"},
+        {xboxdj::D1_HC4, 0, 54, "CLR HC4"},
+        {xboxdj::D2_HC1, 1, 51, "CLR HC1"},
+        {xboxdj::D2_HC4, 1, 54, "CLR HC4"},
+    };
+    for (const auto& c : cases) {
+        check(walk_to(m, c.node), "walk to hotcue node");
+        GamepadInput g;
+        g.r3 = true;
+        auto evs = run_col(m, g, 2); // held: edge only
+        check(count_note(evs, MidiEvent::Type::NoteOn, c.ch, c.note) == 1 &&
+                  has_note(evs, MidiEvent::Type::NoteOff, c.ch, c.note, 0),
+                  "R3 on hotcue -> single clear pulse On+Off");
+        check(m.last_event() == c.event, "hotcue clear event recorded");
+        g = GamepadInput{};
+        run_col(m, g, 1);
+    }
+    // R3 on a non-hotcue BTN (Cue) stays silent; chord+R3 on a hotcue does
+    // NOT clear (the chord reset takes over).
+    walk_to(m, xboxdj::D1_CUE);
+    GamepadInput g;
+    g.r3 = true;
+    auto evs = run_col(m, g, 2);
+    check(evs.empty(), "R3 on Cue (non-hotcue BTN) silent");
+    walk_to(m, xboxdj::D2_HC2);
+    g.lb = true;
+    g.rb = true;
+    run_col(m, g, 1);
+    g.r3 = true;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 52) == 0,
+          "LB+RB+R3 on hotcue: chord reset, not hotcue clear");
+    check(m.last_event() == "RESET D2", "chord on hotcue records RESET D2");
 }
 
 static void test_right_stick() {
@@ -625,12 +772,14 @@ static void test_a_activate() {
     check(has_note(evs, MidiEvent::Type::NoteOn, 0, 36, 127), "A on Play D1 -> NoteOn ch0 36");
     check(m.button_active() && m.active_ch() == 0 && m.active_note() == 36,
           "A hold tracked for HUD");
-    // Cursor jumps mid-press (RB mirror); release replays NoteOff on ch0.
+    // Cursor jumps mid-press (RB tap mirror); release replays NoteOff on ch0.
     g.rb = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_PLAY, "RB mirror mid-press -> Play D2");
+    g = GamepadInput{};
+    g.a = true; // A stays held
+    run_col(m, g, 1); // RB release -> mirror jump mid-press
+    check(m.focused() == xboxdj::D2_PLAY, "RB tap mirror mid-press -> Play D2");
     g.a = false;
-    g.rb = false;
     evs = run_col(m, g, 2);
     check(count_note(evs, MidiEvent::Type::NoteOff, 0, 36) == 1 &&
               count_note(evs, MidiEvent::Type::NoteOff, 1, 36) == 0,
@@ -726,7 +875,7 @@ static void test_json_config() {
 }
 
 int main() {
-    std::printf("Spatial Console v3.2 mapper tests\n");
+    std::printf("Spatial Console v3.3 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -737,16 +886,18 @@ int main() {
     test_x_hold_loop();
     test_zone_jumps();
     test_lb_rb_mirror();
+    test_bumper_chord_reset();
     test_right_stick();
     test_r3_reset();
+    test_r3_hotcue_clear();
     test_a_activate();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();
     if (g_failures == 0) {
-        std::printf("ALL TESTS PASSED\n");
+        std::printf("ALL TESTS PASSED (%d checks)\n", g_checks);
         return 0;
     }
-    std::printf("%d FAILURES\n", g_failures);
+    std::printf("%d/%d checks FAILED\n", g_failures, g_checks);
     return 1;
 }

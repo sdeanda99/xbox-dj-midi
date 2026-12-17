@@ -25,16 +25,21 @@ add_executable(xbox-dj-midi
 )
 target_link_libraries(xbox-dj-midi PRIVATE PkgConfig::SDL3 PkgConfig::ALSA)
 
-# Optional native HUD overlay: Wayland layer-shell pill fed by the UDP state
-# broadcaster in xbox-dj-midi. xbox-dj-midi itself stays free of GTK deps.
+# Optional native HUD overlay: fullscreen click-through Cairo layer-shell
+# overlay fed by the UDP state broadcaster in xbox-dj-midi and positioned via
+# the Hyprland IPC socket. xbox-dj-midi itself stays free of GTK deps.
 pkg_check_modules(GTK4_LAYER gtk4 gtk4-layer-shell-0)
-if(GTK4_LAYER_FOUND)
+pkg_check_modules(JSONGLIB json-glib-1.0)
+if(GTK4_LAYER_FOUND AND JSONGLIB_FOUND)
   add_executable(xbox-dj-hud src/hud_overlay.cpp)
-  target_link_libraries(xbox-dj-hud PRIVATE ${GTK4_LAYER_LINK_LIBRARIES})
-  target_include_directories(xbox-dj-hud PRIVATE ${GTK4_LAYER_INCLUDE_DIRS})
-  target_compile_options(xbox-dj-hud PRIVATE ${GTK4_LAYER_CFLAGS_OTHER})
+  target_link_libraries(xbox-dj-hud PRIVATE
+    ${GTK4_LAYER_LINK_LIBRARIES} ${JSONGLIB_LINK_LIBRARIES})
+  target_include_directories(xbox-dj-hud PRIVATE
+    ${GTK4_LAYER_INCLUDE_DIRS} ${JSONGLIB_INCLUDE_DIRS})
+  target_compile_options(xbox-dj-hud PRIVATE
+    ${GTK4_LAYER_CFLAGS_OTHER} ${JSONGLIB_CFLAGS_OTHER})
 else()
-  message(STATUS "gtk4 / gtk4-layer-shell-0 not found: skipping xbox-dj-hud")
+  message(STATUS "gtk4 / gtk4-layer-shell-0 / json-glib-1.0 not found: skipping xbox-dj-hud")
 endif()
 
 enable_testing()

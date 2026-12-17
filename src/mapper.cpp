@@ -8,7 +8,7 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3.2: 37-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.3: 37-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
@@ -58,6 +58,21 @@ const Node kNodes[kNodeCount] = {
 {D2_START,   2, false, 1, 0,  50, 0,   false, D2_CUE,    D2_PLAY,   D2_PLAY,   D2_HC1,      D1_START,   "Start/Rew D2"},
 };
 
+// Exact enum-name string per node, for HUD telemetry ("id" field).
+const char* node_id_str(NodeId n) {
+static constexpr const char* kNames[kNodeCount] = {
+"D1_CUE", "D1_PLAY", "D1_HC1", "D1_HC2", "D1_HC3", "D1_HC4", "D1_SYNC", "D1_RATE",
+"D1_EQ_HIGH", "D1_EQ_MID", "D1_EQ_LOW", "D1_FILTER", "D1_GAIN", "D1_PFL", "D1_VOL",
+"CROSSFADER",
+"D2_PFL", "D2_GAIN", "D2_VOL", "D2_EQ_HIGH", "D2_EQ_MID", "D2_EQ_LOW", "D2_FILTER",
+"MASTER_MAIN", "MASTER_BAL", "MASTER_HEAD", "MASTER_HMIX",
+"D2_CUE", "D2_PLAY", "D2_HC1", "D2_HC2", "D2_HC3", "D2_HC4", "D2_SYNC", "D2_RATE",
+"D1_START", "D2_START",
+};
+if (n < D1_CUE || n >= NODE_COUNT) return "";
+return kNames[static_cast<int>(n)];
+}
+
 std::string MidiEvent::describe() const {
 const char* tn = type == Type::NoteOn ? "NOTEON "
 : type == Type::NoteOff ? "NOTEOFF"
@@ -93,14 +108,17 @@ prev_dpad_down_ = false;
 prev_dpad_left_ = false;
 prev_dpad_right_ = false;
 prev_a_ = false;
-prev_lb_ = false;
-prev_rb_ = false;
 prev_r3_ = false;
 prev_x_ = false;
 prev_y_ = false;
 prev_start_ = false;
 prev_back_ = false;
 prev_l3_ = false;
+lb_held_ = false;
+rb_held_ = false;
+bumper_chord_ = false;
+last_event_.clear();
+event_seq_ = 0;
 knobs_.fill(KnobState{});
 // Every knob node starts latched at its per-control default (no emission).
 for (int i = 0; i < kNodeCount; ++i) {
@@ -206,8 +224,13 @@ if (dt_ms < 1) dt_ms = 1;
 const double rate = static_cast<double>(dt_ms) / 20.0; // normalize to 20 ms frames
 const double step = cfg_.relative_step * 127.0 * rate;
 
-// ---- LB / RB: polar-opposite mirror jump on rising edge ----
-if (in.lb && !prev_lb_) {
+// ---- LB / RB: polar-opposite mirror jump on TAP (release), not press ----
+// The LB+RB chord latches bumper_chord_: once both bumpers are held, neither
+// release mirror-jumps (the chord is reserved for the Ultimate Reset below).
+// bumper_chord_ clears again when both bumpers are released.
+if (in.lb && in.rb) bumper_chord_ = true;
+if (!in.lb && lb_held_) {
+if (!in.rb && !bumper_chord_) {
 const Node& n = kNodes[focused_];
 if (n.deck == 2) {
 if (n.mirror != kNodeNone) set_focused(n.mirror);
@@ -216,7 +239,10 @@ set_focused(D1_VOL);
 }
 // deck == 1 stays.
 }
-if (in.rb && !prev_rb_) {
+}
+lb_held_ = in.lb;
+if (!in.rb && rb_held_) {
+if (!in.lb && !bumper_chord_) {
 const Node& n = kNodes[focused_];
 if (n.deck == 1) {
 if (n.mirror != kNodeNone) set_focused(n.mirror);
@@ -225,8 +251,9 @@ set_focused(D2_VOL);
 }
 // deck == 2 stays.
 }
-prev_lb_ = in.lb;
-prev_rb_ = in.rb;
+}
+rb_held_ = in.rb;
+if (!in.lb && !in.rb) bumper_chord_ = false;
 
 // ---- X: tap = Load on release; hold = loop-size mode (Left Stick only) ----
 // Processed BEFORE the left-stick block so the press frame already gates it.
@@ -352,8 +379,8 @@ set_focused(active_deck_ == 2 ? D2_SYNC : D1_SYNC);
 prev_y_ = in.y;
 
 // ---- Instant zone jumps (rising edges, active deck preserved) ----
-if (in.dpad_left && !prev_dpad_left_) // M1 paddle -> Gain
-set_focused(active_deck_ == 2 ? D2_GAIN : D1_GAIN);
+if (in.dpad_left && !prev_dpad_left_) // M1 paddle -> Volume
+set_focused(active_deck_ == 2 ? D2_VOL : D1_VOL);
 if (in.dpad_right && !prev_dpad_right_) // M2 paddle -> Play
 set_focused(active_deck_ == 2 ? D2_PLAY : D1_PLAY);
 if (in.l3 && !prev_l3_) // L3 stick click -> Hotcue 1
@@ -380,8 +407,32 @@ out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 2, 45, 0});
 prev_dpad_up_ = in.dpad_up;
 prev_dpad_down_ = in.dpad_down;
 
-// ---- R3: reset focused [KNOB] to its per-control default (force emit) ----
+// ---- R3 ----
+// LB+RB chord + R3 rising edge: Ultimate Active-Deck Reset — all 7 knobs of
+// the active deck (EQ hi/mid/lo, filter, gain, rate = 64; volume = 100) are
+// latched to their defaults and force-emitted. The single-node R3 path is
+// skipped on that frame, and the chord latch keeps bumper releases silent.
+// Plain R3 rising edge (no chord): reset the focused [KNOB] (force emit), or
+// clear the focused deck hotcue on D1_HC1..4 / D2_HC1..4 (notes 51..54 =
+// 0x33..0x36 per deck channel: ch 0 = Deck 1, ch 1 = Deck 2).
 if (in.r3 && !prev_r3_) {
+if (in.lb && in.rb) {
+bumper_chord_ = true;
+const int ch = active_deck_ - 1; // 0 = Deck 1, 1 = Deck 2
+// {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, GAIN, RATE, VOL.
+static constexpr int kDeckKnobs[7][2] = {
+{2, 64}, {3, 64}, {4, 64}, {5, 64}, {1, 64}, {10, 64}, {7, 100}};
+for (const auto& kd : kDeckKnobs) {
+KnobState& k = knobs_[knob_idx(ch, kd[0])];
+k.value = kd[1];
+k.sent = kd[1];
+out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+static_cast<std::uint8_t>(ch),
+static_cast<std::uint8_t>(kd[0]),
+static_cast<std::uint8_t>(kd[1])});
+}
+record_event(active_deck_ == 2 ? "RESET D2" : "RESET D1");
+} else {
 const Node& n = kNodes[focused_];
 if (n.knob) {
 KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
@@ -391,6 +442,22 @@ out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
 static_cast<std::uint8_t>(n.channel),
 static_cast<std::uint8_t>(n.cc),
 static_cast<std::uint8_t>(n.def)});
+        } else if ((n.id >= D1_HC1 && n.id <= D1_HC4) ||
+                   (n.id >= D2_HC1 && n.id <= D2_HC4)) {
+            // Hotcue index 0..3 within the deck (the two decks are separate
+            // enum ranges, so subtract the range base, not D1_HC1).
+            const int k = (n.id >= D2_HC1)
+                              ? static_cast<int>(n.id) - static_cast<int>(D2_HC1)
+                              : static_cast<int>(n.id) - static_cast<int>(D1_HC1);
+const int note = 51 + k;
+out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+static_cast<std::uint8_t>(n.channel),
+static_cast<std::uint8_t>(note), 127});
+out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+static_cast<std::uint8_t>(n.channel),
+static_cast<std::uint8_t>(note), 0});
+record_event("CLR HC" + std::to_string(k + 1));
+}
 }
 }
 prev_r3_ = in.r3;

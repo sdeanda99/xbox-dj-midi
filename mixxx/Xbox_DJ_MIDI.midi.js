@@ -1,4 +1,4 @@
-/* Xbox DJ MIDI — Spatial Console v3.2 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.3 controller script for Mixxx 2.5.
  *
  * 37-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
@@ -15,6 +15,7 @@
  * v3.1: notes 0x30/0x31 = loop double / halve (X held + Left Stick),
  * Y toggles sync_enabled (SYNC indicator lights while locked).
  * v3.2: note 0x32 = Start/Rew transport node ("start" pulse) per deck.
+ * v3.3: notes 0x33..0x36 = hotcue 1..4 clear (R3 on a focused hotcue node).
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl.
@@ -60,6 +61,24 @@ XboxDJ.hotcue3 = function (channel, control, value, status, group) {
 
 XboxDJ.hotcue4 = function (channel, control, value, status, group) {
     engine.setValue(group, "hotcue_4_activate", isPress(status, value) ? 1 : 0);
+};
+
+// R3 on a focused hotcue node: clear hotcue N (v3.3). Press fires the clear
+// pulse (1); the paired NoteOff sends 0, which Mixxx ignores.
+XboxDJ.hotcue1Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_1_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue2Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_2_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue3Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_3_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue4Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_4_clear", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.pfl = function (channel, control, value, status, group) {
