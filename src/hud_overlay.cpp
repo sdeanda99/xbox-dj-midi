@@ -33,10 +33,12 @@
 // 37 control boxes. x = win_x + ax*eff_w + dx, where eff_w = max(win_w, 1280)
 // so a narrower tiled client still hits the two-width calibration (ax 0 /
 // 0.5 / 1 are left / center / right; other ax values are the two-width fit).
-// y = win_y + dy + _window.menubar_dy (falling back to floating_dy), unless
-// ~/.mixxx/mixxx.cfg hide_menubar is 1. That inset is the Qt menu bar
-// (21 px here) on both tiled and floating clients. Hyprland's hyprbars
-// titlebar is drawn above j/clients at/size, so it is not added again.
+// y = win_y + dy + ay*(win_h - ref_h) + menubar_dy, unless
+// ~/.mixxx/mixxx.cfg hide_menubar is 1 (then the menu term is 0). ay and
+// ref_h come from _window (defaults 0 and 846). menubar_dy falls back to
+// floating_dy. That inset is the Qt menu bar (21 px here) on both tiled and
+// floating clients. Hyprland's hyprbars titlebar is drawn above j/clients
+// at/size, so it is not added again.
 //
 // Highlight + floating tag
 // ------------------------
@@ -180,6 +182,8 @@ struct CtrlBox {
 
 std::unordered_map<std::string, CtrlBox> g_layout;
 double g_menubar_dy = 0;   // Qt menu-bar inset; 0 while Mixxx hides the bar
+double g_window_ref_h = 846.0;
+double g_window_ay = 0.0;
 bool g_hide_menubar = false;
 struct stat g_layout_st{};
 bool g_layout_st_valid = false;
@@ -214,6 +218,10 @@ bool load_layout(const std::string& path) {
             if (name[0] == '_') {
                 JsonObject* meta = json_object_get_object_member(root, name);
                 if (meta != nullptr && std::strcmp(name, "_window") == 0) {
+                    if (json_object_has_member(meta, "ref_h"))
+                        g_window_ref_h = json_object_get_double_member(meta, "ref_h");
+                    if (json_object_has_member(meta, "ay"))
+                        g_window_ay = json_object_get_double_member(meta, "ay");
                     if (json_object_has_member(meta, "menubar_dy"))
                         g_menubar_dy = json_object_get_double_member(meta, "menubar_dy");
                     else if (json_object_has_member(meta, "floating_dy"))
@@ -646,7 +654,7 @@ void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
 void box_pos(const CtrlBox& b, double& x, double& y) {
     const double eff_w = std::max(g_hypr.win_w, 1280.0);
     x = g_hypr.win_x + b.ax * eff_w + b.dx;
-    y = g_hypr.win_y + b.dy + (g_hide_menubar ? 0.0 : g_menubar_dy);
+    y = g_hypr.win_y + b.dy + g_window_ay * (g_hypr.win_h - g_window_ref_h) + (g_hide_menubar ? 0.0 : g_menubar_dy);
 }
 
 void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
