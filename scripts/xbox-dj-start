@@ -4,9 +4,12 @@
 # 1. xbox-dj-hud (if installed) starts as a click-through Wayland overlay.
 # 2. A background launcher polls `aconnect -l` until the bridge's ALSA port
 #    ('Xbox DJ MIDI') appears, then starts Mixxx, logging to
-#    /tmp/xbox-dj-mixxx.log.
+#    /tmp/xbox-dj-mixxx.log. On Hyprland, Mixxx opens on workspace
+#    XBOX_DJ_WORKSPACE (default 3) so the full board is on screen.
+#    XBOX_DJ_WORKSPACE=current keeps the current workspace.
+#    XBOX_DJ_NO_FOCUS=1 places the window without switching to it.
 # 3. xbox-dj-midi --monitor runs in the FOREGROUND so q / Ctrl-C work on
-#    the tty.
+#    the tty. Any extra arguments are forwarded to xbox-dj-midi.
 # 4. When the bridge exits (q, Ctrl-C, or crash), Mixxx and the HUD are
 #    terminated cleanly (TERM, then KILL after 5 s).
 set -u
@@ -15,6 +18,8 @@ MIXXX_LOG=/tmp/xbox-dj-mixxx.log
 HUD_LOG=/tmp/xbox-dj-hud.log
 PIDFILE="/tmp/xbox-dj-mixxx-$$.pid"
 HUD_PIDFILE="/tmp/xbox-dj-hud-$$.pid"
+LAUNCH_SH="/tmp/xbox-dj-mixxx-launch-$$.sh"
+MIXXX_WS="${XBOX_DJ_WORKSPACE:-3}"
 
 stop_pid() {
     local name="$1" pid="$2"
@@ -34,19 +39,67 @@ cleanup() {
     [[ -f "$HUD_PIDFILE" ]] && hud_pid="$(cat "$HUD_PIDFILE" 2>/dev/null || true)"
     stop_pid "Mixxx" "$pid"
     stop_pid "xbox-dj-hud" "$hud_pid"
-    rm -f "$PIDFILE" "$HUD_PIDFILE"
+    rm -f "$PIDFILE" "$HUD_PIDFILE" "$LAUNCH_SH"
 }
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap cleanup EXIT
 
 launcher() {
+    local _
     for _ in $(seq 1 300); do
         if aconnect -l 2>/dev/null | grep -q "Xbox DJ MIDI"; then
             echo "ALSA port ready — launching Mixxx (log: $MIXXX_LOG)"
-            mixxx > "$MIXXX_LOG" 2>&1 &
-            echo "$!" > "$PIDFILE"
-            wait "$!"
+            if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] \
+                && command -v hyprctl >/dev/null 2>&1 \
+                && [[ "$MIXXX_WS" != "current" ]]; then
+                local WS_RULE pid out
+                # $$ must stay literal so the spawned shell records its own pid,
+                # which exec then keeps as the Mixxx pid.
+                printf '%s\n' \
+                    '#!/usr/bin/env bash' \
+                    "echo \$\$ > \"$PIDFILE\"" \
+                    "exec mixxx > \"$MIXXX_LOG\" 2>&1" \
+                    > "$LAUNCH_SH"
+                chmod +x "$LAUNCH_SH" || {
+                    echo "error: could not make $LAUNCH_SH executable" >&2
+                    exit 1
+                }
+                if [[ "${XBOX_DJ_NO_FOCUS:-}" == "1" ]]; then
+                    WS_RULE="$MIXXX_WS silent"
+                else
+                    WS_RULE="$MIXXX_WS"
+                fi
+                echo "Placing Mixxx on Hyprland workspace $WS_RULE"
+                if ! out="$(hyprctl dispatch "hl.dsp.exec_cmd('$LAUNCH_SH', { workspace = '$WS_RULE' })" 2>&1)"; then
+                    echo "error: hyprctl failed to launch Mixxx on workspace $MIXXX_WS: $out" >&2
+                    exit 1
+                fi
+                if [[ "${XBOX_DJ_NO_FOCUS:-}" != "1" && "$MIXXX_WS" =~ ^[0-9]+$ ]]; then
+                    if ! out="$(hyprctl dispatch "hl.dsp.focus({ workspace = $MIXXX_WS })" 2>&1)"; then
+                        echo "warning: could not focus workspace $MIXXX_WS: $out" >&2
+                    fi
+                fi
+                pid=""
+                for _ in $(seq 1 50); do
+                    if [[ -s "$PIDFILE" ]]; then
+                        pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+                        [[ -n "$pid" ]] && break
+                    fi
+                    sleep 0.1
+                done
+                if [[ -z "$pid" ]]; then
+                    echo "error: Mixxx did not write a pid within 5 s" >&2
+                    exit 1
+                fi
+                while kill -0 "$pid" 2>/dev/null; do
+                    sleep 0.2
+                done
+            else
+                mixxx > "$MIXXX_LOG" 2>&1 &
+                echo "$!" > "$PIDFILE"
+                wait "$!"
+            fi
             exit 0
         fi
         sleep 0.1
@@ -69,12 +122,16 @@ else
     echo "note: xbox-dj-hud not found in PATH — skipping HUD overlay"
 fi
 
+# Snapshot CLI args before launcher() runs. The launcher is a background
+# subshell; the parent forwards this copy to xbox-dj-midi.
+START_ARGS=("$@")
+
 launcher &
 LAUNCHER_PID=$!
 
 echo "One-time in Mixxx: Preferences -> Controllers -> Load Mapping 'Xbox DJ MIDI', then check Enabled."
 echo "Running xbox-dj-midi --monitor (press q or Ctrl-C to stop; Mixxx stops with it)..."
-xbox-dj-midi --monitor
+xbox-dj-midi --monitor "${START_ARGS[@]}"
 BRIDGE_RC=$?
 
 # Bridge is gone: stop the launcher subshell; the EXIT trap kills Mixxx.

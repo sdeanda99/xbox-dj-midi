@@ -30,13 +30,13 @@
 //
 // Layout (~/.config/xbox-dj-midi/hud_layout.json, reloaded on mtime change)
 // ------------------------------------------------------------------------
-// 37 control boxes. x = win_x + ax*win_w + dx, so one file hits both the
-// tiled 2126x846 calibration and the floating 1280x850 window (ax 0 / 0.5 / 1
-// are left / center / right; other ax values are the two-width fit).
-// y = win_y + dy, plus _window.floating_dy when j/clients says "floating".
-// That inset is the Qt menu bar inside the floating client (21 px here).
-// Hyprland's hyprbars titlebar is drawn above j/clients at/size, so it is
-// not added again.
+// 37 control boxes. x = win_x + ax*eff_w + dx, where eff_w = max(win_w, 1280)
+// so a narrower tiled client still hits the two-width calibration (ax 0 /
+// 0.5 / 1 are left / center / right; other ax values are the two-width fit).
+// y = win_y + dy + _window.menubar_dy (falling back to floating_dy), unless
+// ~/.mixxx/mixxx.cfg hide_menubar is 1. That inset is the Qt menu bar
+// (21 px here) on both tiled and floating clients. Hyprland's hyprbars
+// titlebar is drawn above j/clients at/size, so it is not added again.
 //
 // Highlight + floating tag
 // ------------------------
@@ -179,9 +179,12 @@ struct CtrlBox {
 };
 
 std::unordered_map<std::string, CtrlBox> g_layout;
-double g_floating_dy = 0; // added to dy only while the Mixxx client is floating
+double g_menubar_dy = 0;   // Qt menu-bar inset; 0 while Mixxx hides the bar
+bool g_hide_menubar = false;
 struct stat g_layout_st{};
 bool g_layout_st_valid = false;
+struct stat g_mixxx_cfg_st{};
+bool g_mixxx_cfg_st_valid = false;
 
 std::string layout_path() {
     const char* home = g_get_home_dir();
@@ -207,12 +210,14 @@ bool load_layout(const std::string& path) {
         for (GList* l = members; l != nullptr; l = l->next) {
             const char* name = static_cast<const char*>(l->data);
             if (name == nullptr) continue;
-            // "_window" is not a control. It carries the floating y inset.
+            // "_window" is not a control. menubar_dy falls back to floating_dy.
             if (name[0] == '_') {
                 JsonObject* meta = json_object_get_object_member(root, name);
-                if (meta != nullptr && std::strcmp(name, "_window") == 0 &&
-                    json_object_has_member(meta, "floating_dy")) {
-                    g_floating_dy = json_object_get_double_member(meta, "floating_dy");
+                if (meta != nullptr && std::strcmp(name, "_window") == 0) {
+                    if (json_object_has_member(meta, "menubar_dy"))
+                        g_menubar_dy = json_object_get_double_member(meta, "menubar_dy");
+                    else if (json_object_has_member(meta, "floating_dy"))
+                        g_menubar_dy = json_object_get_double_member(meta, "floating_dy");
                 }
                 continue;
             }
@@ -257,13 +262,68 @@ void check_layout() {
     if (load_layout(path) && g_area != nullptr) gtk_widget_queue_draw(g_area);
 }
 
+// hide_menubar is "1" or "0" under [Config]. A missing file or key is false.
+bool read_hide_menubar(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (f == nullptr) return false;
+    char line[512];
+    bool in_config = false;
+    bool hide = false;
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0') continue;
+        if (*p == '[') {
+            in_config = std::strncmp(p, "[Config]", 8) == 0;
+            continue;
+        }
+        if (!in_config) continue;
+        if (std::strncmp(p, "hide_menubar", 12) != 0) continue;
+        const char sep = p[12];
+        if (sep != ' ' && sep != '\t' && sep != '=' && sep != '\0' && sep != '\n' && sep != '\r')
+            continue;
+        p += 12;
+        while (*p == ' ' || *p == '\t' || *p == '=') ++p;
+        hide = (*p == '1');
+        break;
+    }
+    std::fclose(f);
+    return hide;
+}
+
+std::string mixxx_cfg_path() {
+    const char* home = g_get_home_dir();
+    return home ? std::string(home) + "/.mixxx/mixxx.cfg" : std::string();
+}
+
+// Stat every poll; re-read the cfg only when its mtime changes.
+void check_mixxx_cfg() {
+    const std::string path = mixxx_cfg_path();
+    if (path.empty()) {
+        g_hide_menubar = false;
+        return;
+    }
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) {
+        g_mixxx_cfg_st_valid = false;
+        g_hide_menubar = false;
+        return;
+    }
+    const bool changed = !g_mixxx_cfg_st_valid || st.st_mtime != g_mixxx_cfg_st.st_mtime ||
+                         st.st_mtim.tv_nsec != g_mixxx_cfg_st.st_mtim.tv_nsec;
+    if (!changed) return;
+    g_mixxx_cfg_st = st;
+    g_mixxx_cfg_st_valid = true;
+    g_hide_menubar = read_hide_menubar(path);
+}
+
 // ---------------------------------------------------------------------------
 // Hyprland IPC
 // ---------------------------------------------------------------------------
 struct HyprState {
     bool ok = false;          // last poll completed
     bool have_mixxx = false;  // a mapped org.mixxx.Mixxx client exists
-    bool floating = false;    // j/clients "floating" — adds _window.floating_dy
+    bool floating = false;    // j/clients "floating" of the tracked main window
     int mixxx_ws = -1;
     int active_ws = -1;
     double win_x = 0, win_y = 0, win_w = 0, win_h = 0; // logical, monitor-relative
@@ -357,21 +417,29 @@ void poll_hyprland() {
     int cx = -1, cy = -1, cw = 0, chh = 0, cws = -1;
     bool found = false;
     bool floating = false;
+    bool best_big = false;
+    bool best_title = false;
+    long long best_area = -1;
     parser = json_parser_new();
     if (json_parser_load_from_data(parser, resp.c_str(), -1, &err)) {
         JsonNode* root = json_parser_get_root(parser);
         if (JSON_NODE_HOLDS_ARRAY(root)) {
             JsonArray* arr = json_node_get_array(root);
+            // Dialogs ("Allow Mixxx to hide the menu bar?", Preferences) share
+            // the Mixxx class. Score every mapped candidate and keep the main
+            // window: big enough, then largest area, then title == "Mixxx".
             for (guint i = 0; i < json_array_get_length(arr); ++i) {
                 JsonObject* c = json_node_get_object(json_array_get_element(arr, i));
-                if (c == nullptr || !json_object_has_member(c, "class")) continue;
+                if (c == nullptr) continue;
                 if (!json_object_get_boolean_member(c, "mapped")) continue;
                 if (json_object_has_member(c, "hidden") && json_object_get_boolean_member(c, "hidden"))
                     continue;
-                const std::string cls = lower(json_object_get_string_member(c, "class"));
-                const std::string icls = json_object_has_member(c, "initialClass")
-                                             ? lower(json_object_get_string_member(c, "initialClass"))
-                                             : std::string();
+                const char* cls_s = json_object_has_member(c, "class")
+                                        ? json_object_get_string_member(c, "class") : nullptr;
+                const char* icls_s = json_object_has_member(c, "initialClass")
+                                         ? json_object_get_string_member(c, "initialClass") : nullptr;
+                const std::string cls = cls_s != nullptr ? lower(cls_s) : std::string();
+                const std::string icls = icls_s != nullptr ? lower(icls_s) : std::string();
                 if (cls.find("mixxx") == std::string::npos &&
                     icls.find("mixxx") == std::string::npos)
                     continue;
@@ -379,15 +447,32 @@ void poll_hyprland() {
                 JsonArray* size = json_object_get_array_member(c, "size");
                 JsonObject* ws = json_object_get_object_member(c, "workspace");
                 if (at == nullptr || size == nullptr || ws == nullptr) continue;
-                cx = static_cast<int>(json_array_get_double_element(at, 0));
-                cy = static_cast<int>(json_array_get_double_element(at, 1));
-                cw = static_cast<int>(json_array_get_double_element(size, 0));
-                chh = static_cast<int>(json_array_get_double_element(size, 1));
-                cws = json_object_get_int_member(ws, "id");
-                floating = json_object_has_member(c, "floating") &&
-                           json_object_get_boolean_member(c, "floating");
+                const int ncx = static_cast<int>(json_array_get_double_element(at, 0));
+                const int ncy = static_cast<int>(json_array_get_double_element(at, 1));
+                const int ncw = static_cast<int>(json_array_get_double_element(size, 0));
+                const int nch = static_cast<int>(json_array_get_double_element(size, 1));
+                const int ncws = json_object_get_int_member(ws, "id");
+                const bool nfloat = json_object_has_member(c, "floating") &&
+                                    json_object_get_boolean_member(c, "floating");
+                const char* title = json_object_has_member(c, "title")
+                                        ? json_object_get_string_member(c, "title") : nullptr;
+                const bool title_mixxx = title != nullptr && std::strcmp(title, "Mixxx") == 0;
+                const bool big = ncw >= 800 && nch >= 400;
+                const long long area = static_cast<long long>(ncw) * static_cast<long long>(nch);
+                const bool better = !found || (big && !best_big) ||
+                                    (big == best_big && area > best_area) ||
+                                    (big == best_big && area == best_area && title_mixxx && !best_title);
+                if (!better) continue;
+                cx = ncx;
+                cy = ncy;
+                cw = ncw;
+                chh = nch;
+                cws = ncws;
+                floating = nfloat;
+                best_big = big;
+                best_title = title_mixxx;
+                best_area = area;
                 found = true;
-                break;
             }
         }
     }
@@ -559,8 +644,9 @@ void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
 
 // Box top-left for a layout entry, in Cairo (logical) coordinates.
 void box_pos(const CtrlBox& b, double& x, double& y) {
-    x = g_hypr.win_x + b.ax * g_hypr.win_w + b.dx;
-    y = g_hypr.win_y + b.dy + (g_hypr.floating ? g_floating_dy : 0.0);
+    const double eff_w = std::max(g_hypr.win_w, 1280.0);
+    x = g_hypr.win_x + b.ax * eff_w + b.dx;
+    y = g_hypr.win_y + b.dy + (g_hide_menubar ? 0.0 : g_menubar_dy);
 }
 
 void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
@@ -577,10 +663,10 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
         if ((m++ & 31) == 0) {
             double dx0 = 0, dy0 = 0;
             if (it != g_layout.end()) box_pos(it->second, dx0, dy0);
-            g_print("hud: +%llu box id='%s' found=%d at (%g,%g) win=(%g,%g %gx%g) udp=%llu ok=%d mix=%d ws=%d/%d\n",
+            g_print("hud: +%llu box id='%s' found=%d at (%g,%g) win=(%g,%g %gx%g) float=%d udp=%llu ok=%d mix=%d ws=%d/%d\n",
                     now_ms(), s.id.c_str(), it != g_layout.end(), dx0, dy0, g_hypr.win_x,
-                    g_hypr.win_y, g_hypr.win_w, g_hypr.win_h, g_last_udp_ms,
-                    g_hypr.ok, g_hypr.have_mixxx, g_hypr.mixxx_ws, g_hypr.active_ws);
+                    g_hypr.win_y, g_hypr.win_w, g_hypr.win_h, static_cast<int>(g_hypr.floating),
+                    g_last_udp_ms, g_hypr.ok, g_hypr.have_mixxx, g_hypr.mixxx_ws, g_hypr.active_ws);
         }
     }
     if (it == g_layout.end()) return;
@@ -666,6 +752,7 @@ void on_activate(GtkApplication* app, gpointer) {
     g_signal_connect(win, "map", G_CALLBACK(apply_click_through), nullptr);
 
     check_layout();
+    check_mixxx_cfg();
     gtk_window_present(GTK_WINDOW(win));
 }
 
@@ -674,6 +761,7 @@ void on_activate(GtkApplication* app, gpointer) {
 // ---------------------------------------------------------------------------
 gboolean on_tick(gpointer) {
     check_layout();
+    check_mixxx_cfg();
     poll_hyprland();
     const bool vis = visible_now();
     if (vis != g_was_visible) {
