@@ -1,4 +1,4 @@
-// Spatial Console v3.3 self-test: every rule and all 37 graph nodes, driven by
+// Spatial Console v3.4 self-test: every rule and all 37 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
@@ -88,7 +88,7 @@ std::optional<PathStep> bfs_path(xboxdj::NodeId from,
 } // namespace
 
 int run_self_test(int delay_ms, int wait_subscriber_ms) {
-    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.3) ===\n");
+    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.4) ===\n");
 
     xboxdj::MidiOut midi;
     std::string err;
@@ -893,6 +893,105 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             midi.events_sent() == all.size() && midi.send_errors() == 0,
             std::to_string(midi.events_sent()) + " sent, " +
                 std::to_string(midi.send_errors()) + " errors");
+    }
+
+    // --- P13: v3.4 pro controls. Emitted AFTER the P12 unique-pair totals. ---
+    {
+        walk_to(xboxdj::D1_CUE);
+        const auto stayed = mapper.focused();
+        xboxdj::GamepadInput g;
+        g.a = true;
+        run(g, 1);
+        g.b = true;
+        std::size_t mark = all.size();
+        run(g, 1);
+        auto w = window(mark);
+        add("P13 cue-play latch D1", "note 55 ch0, no beatloop, focus stays",
+            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 55) == 1 &&
+                count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+                mapper.focused() == stayed && mapper.last_event() == "CUE->PLAY D1",
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.l3 = true;
+        mark = all.size();
+        run(g, 8);
+        add("P13 L3 below 180ms", "no scratch yet",
+            mapper.scratch_deck() == 0 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 56) == 0,
+            "scratch=" + std::to_string(mapper.scratch_deck()));
+        mark = all.size();
+        run(g, 1);
+        w = window(mark);
+        add("P13 L3 scratch arm", "NoteOn 56 ch0 at 180ms, focus frozen",
+            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 56) == 1 &&
+                mapper.scratch_deck() == 1 && mapper.focused() == stayed &&
+                mapper.last_event() == "SCRATCH D1",
+            mapper.last_event());
+        g.leftx = 1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 scratch tick", "CC ch0 11 = 80",
+            has_note(window(mark), xboxdj::MidiEvent::Type::ControlChange, 0, 11, 80),
+            "cc11");
+        g = xboxdj::GamepadInput{};
+        mark = all.size();
+        run(g, 1);
+        add("P13 scratch release", "NoteOff 56, no zone jump",
+            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOff, 0, 56) == 1 &&
+                mapper.scratch_deck() == 0 && mapper.focused() == stayed,
+            "focus=" + std::string(label_of(mapper.focused())));
+
+        g.start = true;
+        run(g, 1);
+        add("P13 library on", "LIBRARY D1, focus stays",
+            mapper.library_mode() && mapper.focused() == stayed &&
+                mapper.last_event() == "LIBRARY D1",
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        g.lefty = -1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 library stick up", "ch2 note 44, focus stays",
+            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 44) == 1 &&
+                mapper.focused() == stayed,
+            "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 44)));
+        g = xboxdj::GamepadInput{};
+        g.leftx = -1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 library focus prev", "ch2 note 46",
+            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 46) == 1,
+            "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 46)));
+        g = xboxdj::GamepadInput{};
+        g.a = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 library load", "LOAD D1 note 44 ch0, library exits",
+            !mapper.library_mode() && mapper.last_event() == "LOAD D1" &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 1 &&
+                mapper.focused() == stayed,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.rb = true;
+        run(g, 1);
+        const auto deck = mapper.active_deck();
+        g.y = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 RB override sync", "note 38 ch1, focus and deck stay",
+            mapper.override_deck() == 2 && mapper.focused() == stayed &&
+                mapper.active_deck() == deck &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 38) == 1,
+            "ovr=" + std::to_string(mapper.override_deck()));
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+        add("P13 override suppresses mirror", "focus stays after RB release",
+            mapper.focused() == stayed && mapper.override_deck() == 0,
+            std::string(label_of(mapper.focused())));
     }
 
     // ---- Report ----

@@ -8,7 +8,7 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3.3: 37-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.4: 37-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
@@ -89,392 +89,673 @@ reset();
 }
 
 void Mapper::reset() {
-focused_ = CROSSFADER;
-active_deck_ = 1;
-nav_active_ = false;
-nav_axis_ = 0;
-nav_sign_ = 0;
-nav_timer_ms_ = 0;
-hold_a_ = Hold{};
-hold_b_ = Hold{};
-hold_y_ = Hold{};
-x_held_ = false;
-x_deck_ = 1;
-x_used_for_loop_ = false;
-loop_sign_ = 0;
-loop_timer_ms_ = 0;
-prev_dpad_up_ = false;
-prev_dpad_down_ = false;
-prev_dpad_left_ = false;
-prev_dpad_right_ = false;
-prev_a_ = false;
-prev_r3_ = false;
-prev_x_ = false;
-prev_y_ = false;
-prev_start_ = false;
-prev_back_ = false;
-prev_l3_ = false;
-lb_held_ = false;
-rb_held_ = false;
-bumper_chord_ = false;
-last_event_.clear();
-event_seq_ = 0;
-knobs_.fill(KnobState{});
-// Every knob node starts latched at its per-control default (no emission).
-for (int i = 0; i < kNodeCount; ++i) {
-const Node& n = kNodes[i];
-if (n.knob) {
-KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
-k.value = n.def;
-k.sent = n.def;
-}
-}
+    focused_ = CROSSFADER;
+    active_deck_ = 1;
+    nav_active_ = false;
+    nav_axis_ = 0;
+    nav_sign_ = 0;
+    nav_timer_ms_ = 0;
+    hold_a_ = Hold{};
+    hold_b_ = Hold{};
+    hold_y_ = Hold{};
+    hold_hc_up_ = Hold{};
+    hold_hc_down_ = Hold{};
+    hold_hc_back_ = Hold{};
+    hold_hc_start_ = Hold{};
+    x_held_ = false;
+    x_deck_ = 1;
+    x_used_for_loop_ = false;
+    loop_sign_ = 0;
+    loop_timer_ms_ = 0;
+    prev_dpad_up_ = false;
+    prev_dpad_down_ = false;
+    prev_dpad_left_ = false;
+    prev_dpad_right_ = false;
+    prev_a_ = false;
+    prev_r3_ = false;
+    prev_x_ = false;
+    prev_y_ = false;
+    prev_start_ = false;
+    prev_back_ = false;
+    prev_l3_ = false;
+    lb_held_ = false;
+    rb_held_ = false;
+    bumper_chord_ = false;
+    lb_used_ = false;
+    rb_used_ = false;
+    library_mode_ = false;
+    l3_scratch_ = false;
+    r3_scratch_ = false;
+    r3_chord_ = false;
+    b_swallowed_ = false;
+    y_swallowed_ = false;
+    l3_held_ms_ = 0;
+    r3_held_ms_ = 0;
+    scratch_cc_sent_[0] = 64;
+    scratch_cc_sent_[1] = 64;
+    last_event_.clear();
+    event_seq_ = 0;
+    knobs_.fill(KnobState{});
+    // Every knob node starts latched at its per-control default (no emission).
+    for (int i = 0; i < kNodeCount; ++i) {
+        const Node& n = kNodes[i];
+        if (n.knob) {
+            KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
+            k.value = n.def;
+            k.sent = n.def;
+        }
+    }
 }
 
 // Deadzone gate + exponential curve. Stick values keep their sign.
 double Mapper::shape_stick(double v) const {
-const double a = std::fabs(v);
-if (a <= cfg_.deadzone) return 0.0;
-const double n = (a - cfg_.deadzone) / (1.0 - cfg_.deadzone);
-return std::copysign(std::pow(n, cfg_.curve), v);
+    const double a = std::fabs(v);
+    if (a <= cfg_.deadzone) return 0.0;
+    const double n = (a - cfg_.deadzone) / (1.0 - cfg_.deadzone);
+    return std::copysign(std::pow(n, cfg_.curve), v);
 }
 
 // Trigger values are unipolar [0, 1].
 double Mapper::shape_trigger(double t) const {
-if (t <= cfg_.deadzone) return 0.0;
-const double n = (t - cfg_.deadzone) / (1.0 - cfg_.deadzone);
-return std::pow(n, cfg_.curve);
+    if (t <= cfg_.deadzone) return 0.0;
+    const double n = (t - cfg_.deadzone) / (1.0 - cfg_.deadzone);
+    return std::pow(n, cfg_.curve);
 }
 
 void Mapper::emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent) {
-value = std::clamp(value, 0, 127);
-if (value == sent) return; // emit ONLY when the integer 0..127 changes
-sent = value;
-out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-static_cast<std::uint8_t>(channel),
-static_cast<std::uint8_t>(cc),
-static_cast<std::uint8_t>(value)});
+    value = std::clamp(value, 0, 127);
+    if (value == sent) return; // emit ONLY when the integer 0..127 changes
+    sent = value;
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(channel),
+                             static_cast<std::uint8_t>(cc),
+                             static_cast<std::uint8_t>(value)});
 }
 
 void Mapper::update_hold(Hold& h, bool pressed, int ch, int note,
-std::vector<MidiEvent>& out) {
-if (pressed && !h.held) {
-h.held = true;
-h.ch = ch;
-h.note = note;
-out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
-static_cast<std::uint8_t>(ch),
-static_cast<std::uint8_t>(note), 127});
-} else if (!pressed && h.held) {
-// Falling edge ALWAYS replays NoteOff for the remembered (ch, note).
-out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
-static_cast<std::uint8_t>(h.ch),
-static_cast<std::uint8_t>(h.note), 0});
-h.held = false;
-}
+                         std::vector<MidiEvent>& out) {
+    if (pressed && !h.held) {
+        h.held = true;
+        h.ch = ch;
+        h.note = note;
+        out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+                                 static_cast<std::uint8_t>(ch),
+                                 static_cast<std::uint8_t>(note), 127});
+    } else if (!pressed && h.held) {
+        // Falling edge ALWAYS replays NoteOff for the remembered (ch, note).
+        out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+                                 static_cast<std::uint8_t>(h.ch),
+                                 static_cast<std::uint8_t>(h.note), 0});
+        h.held = false;
+    }
 }
 
 // X hold + Left Stick Up/Down: loop double (48) / halve (49) pulses on the
 // deck captured at the X press. Marks X as used so release skips Load.
 void Mapper::emit_loop_size(std::vector<MidiEvent>& out, int sign) {
-const int note = sign < 0 ? 48 : 49;
-const int ch = x_deck_ - 1;
-out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
-static_cast<std::uint8_t>(ch),
-static_cast<std::uint8_t>(note), 127});
-out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
-static_cast<std::uint8_t>(ch),
-static_cast<std::uint8_t>(note), 0});
-x_used_for_loop_ = true;
+    const int note = sign < 0 ? 48 : 49;
+    const int ch = x_deck_ - 1;
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+                             static_cast<std::uint8_t>(ch),
+                             static_cast<std::uint8_t>(note), 127});
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+                             static_cast<std::uint8_t>(ch),
+                             static_cast<std::uint8_t>(note), 0});
+    x_used_for_loop_ = true;
 }
 
 void Mapper::set_focused(NodeId n) {
-focused_ = n;
-const Node& nn = kNodes[n];
-if (nn.deck == 1) active_deck_ = 1;
-else if (nn.deck == 2) active_deck_ = 2;
-// deck == 0 (master / crossfader) keeps the active deck.
+    focused_ = n;
+    const Node& nn = kNodes[n];
+    if (nn.deck == 1) active_deck_ = 1;
+    else if (nn.deck == 2) active_deck_ = 2;
+    // deck == 0 (master / crossfader) keeps the active deck.
 }
 
 // CROSSFADER up is dynamic: it points at the volume knob of the active deck.
 NodeId Mapper::up_of(NodeId n) const {
-if (n == CROSSFADER) return active_deck_ == 2 ? D2_VOL : D1_VOL;
-return kNodes[n].up;
+    if (n == CROSSFADER) return active_deck_ == 2 ? D2_VOL : D1_VOL;
+    return kNodes[n].up;
 }
 
 NodeId Mapper::neighbor(NodeId n, int axis, int sign) const {
-const Node& node = kNodes[n];
-if (axis == 1) return sign > 0 ? node.right : node.left;
-return sign > 0 ? node.down : up_of(n);
+    const Node& node = kNodes[n];
+    if (axis == 1) return sign > 0 ? node.right : node.left;
+    return sign > 0 ? node.down : up_of(n);
 }
 
 void Mapper::move_nav(int axis, int sign) {
-const NodeId target = neighbor(focused_, axis, sign);
-if (target == kNodeNone) return; // boundary: clamp
-set_focused(target);
+    const NodeId target = neighbor(focused_, axis, sign);
+    if (target == kNodeNone) return; // boundary: clamp
+    set_focused(target);
+}
+
+void Mapper::reset_nav() {
+    nav_active_ = false;
+    nav_axis_ = 0;
+    nav_sign_ = 0;
+    nav_timer_ms_ = 0;
+}
+
+void Mapper::pulse_note(std::vector<MidiEvent>& out, int ch, int note) {
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+                             static_cast<std::uint8_t>(ch),
+                             static_cast<std::uint8_t>(note), 127});
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+                             static_cast<std::uint8_t>(ch),
+                             static_cast<std::uint8_t>(note), 0});
+}
+
+void Mapper::mark_override_used(int ovr) {
+    if (ovr == 1) lb_used_ = true;
+    else if (ovr == 2) rb_used_ = true;
+}
+
+int Mapper::scratch_offset(double axis) const {
+    const int d = static_cast<int>(std::lround(shape_stick(axis) * 16.0));
+    return std::clamp(d, -32, 32);
+}
+
+void Mapper::emit_scratch_cc(std::vector<MidiEvent>& out, int ch, double axis) {
+    const int delta = scratch_offset(axis);
+    if (delta == 0) {
+        scratch_cc_sent_[ch] = 64; // re-arm so the next deflection emits again
+        return;
+    }
+    const int value = 64 + delta;
+    if (value == scratch_cc_sent_[ch]) return;
+    scratch_cc_sent_[ch] = value;
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(ch),
+                             static_cast<std::uint8_t>(11),
+                             static_cast<std::uint8_t>(value)});
+}
+
+void Mapper::end_l3_scratch(std::vector<MidiEvent>& out) {
+    if (!l3_scratch_) return;
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 0, 56, 0});
+    l3_scratch_ = false;
+    scratch_cc_sent_[0] = 64;
+}
+
+void Mapper::end_r3_scratch(std::vector<MidiEvent>& out) {
+    if (!r3_scratch_) return;
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 1, 56, 0});
+    r3_scratch_ = false;
+    scratch_cc_sent_[1] = 64;
+}
+
+void Mapper::ultimate_reset(std::vector<MidiEvent>& out) {
+    const int ch = active_deck_ - 1; // 0 = Deck 1, 1 = Deck 2
+    // {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, GAIN, RATE, VOL.
+    static constexpr int kDeckKnobs[7][2] = {
+        {2, 64}, {3, 64}, {4, 64}, {5, 64}, {1, 64}, {10, 64}, {7, 100}};
+    for (const auto& kd : kDeckKnobs) {
+        KnobState& k = knobs_[knob_idx(ch, kd[0])];
+        k.value = kd[1];
+        k.sent = kd[1];
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                                 static_cast<std::uint8_t>(ch),
+                                 static_cast<std::uint8_t>(kd[0]),
+                                 static_cast<std::uint8_t>(kd[1])});
+    }
+    record_event(active_deck_ == 2 ? "RESET D2" : "RESET D1");
+}
+
+void Mapper::quick_r3(std::vector<MidiEvent>& out) {
+    const Node& n = kNodes[focused_];
+    if (n.knob) {
+        KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
+        k.value = n.def;
+        k.sent = n.def;
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                                 static_cast<std::uint8_t>(n.channel),
+                                 static_cast<std::uint8_t>(n.cc),
+                                 static_cast<std::uint8_t>(n.def)});
+    } else if ((n.id >= D1_HC1 && n.id <= D1_HC4) ||
+               (n.id >= D2_HC1 && n.id <= D2_HC4)) {
+        const int k = (n.id >= D2_HC1)
+                          ? static_cast<int>(n.id) - static_cast<int>(D2_HC1)
+                          : static_cast<int>(n.id) - static_cast<int>(D1_HC1);
+        const int note = 51 + k;
+        pulse_note(out, n.channel, note);
+        record_event("CLR HC" + std::to_string(k + 1));
+    }
+}
+
+void Mapper::enter_library(std::vector<MidiEvent>& out) {
+    if (hold_y_.held) update_hold(hold_y_, false, 0, 0, out);
+    end_l3_scratch(out);
+    end_r3_scratch(out);
+    l3_held_ms_ = 0;
+    r3_held_ms_ = 0;
+    library_mode_ = true;
+    reset_nav();
+    record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
+}
+
+void Mapper::emit_library_step(std::vector<MidiEvent>& out, int axis, int sign) {
+    int note;
+    if (axis == 1) note = sign < 0 ? 46 : 47; // left = focus prev, right = next
+    else note = sign < 0 ? 44 : 45;           // up / down
+    pulse_note(out, 2, note);
+}
+
+void Mapper::emit_cue_play(std::vector<MidiEvent>& out) {
+    pulse_note(out, hold_a_.ch, 55);
+    record_event(hold_a_.ch == 0 ? "CUE->PLAY D1" : "CUE->PLAY D2");
 }
 
 int Mapper::knob_value(int ch, int cc) const {
-return knobs_[knob_idx(ch, cc)].sent;
+    return knobs_[knob_idx(ch, cc)].sent;
 }
+
+namespace {
+constexpr int kScratchArmMs = 180;
+
+// Left-stick dominant axis. sign -1 = up/left, +1 = down/right. 0 = centered.
+void stick_axis(double x, double y, double threshold, int& axis, int& sign) {
+    const double ax = std::fabs(x);
+    const double ay = std::fabs(y);
+    axis = 0;
+    sign = 0;
+    if (ax < threshold && ay < threshold) return;
+    if (ax >= ay) {
+        axis = 1;
+        sign = x > 0 ? 1 : -1;
+    } else {
+        axis = 2;
+        sign = y > 0 ? 1 : -1;
+    }
+}
+} // namespace
 
 std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
-std::vector<MidiEvent> out;
-if (dt_ms < 1) dt_ms = 1;
-const double rate = static_cast<double>(dt_ms) / 20.0; // normalize to 20 ms frames
-const double step = cfg_.relative_step * 127.0 * rate;
+    std::vector<MidiEvent> out;
+    if (dt_ms < 1) dt_ms = 1;
+    const double rate = static_cast<double>(dt_ms) / 20.0; // normalize to 20 ms frames
+    const double step = cfg_.relative_step * 127.0 * rate;
 
-// ---- LB / RB: polar-opposite mirror jump on TAP (release), not press ----
-// The LB+RB chord latches bumper_chord_: once both bumpers are held, neither
-// release mirror-jumps (the chord is reserved for the Ultimate Reset below).
-// bumper_chord_ clears again when both bumpers are released.
-if (in.lb && in.rb) bumper_chord_ = true;
-if (!in.lb && lb_held_) {
-if (!in.rb && !bumper_chord_) {
-const Node& n = kNodes[focused_];
-if (n.deck == 2) {
-if (n.mirror != kNodeNone) set_focused(n.mirror);
-} else if (n.deck == 0) {
-set_focused(D1_VOL);
-}
-// deck == 1 stays.
-}
-}
-lb_held_ = in.lb;
-if (!in.rb && rb_held_) {
-if (!in.lb && !bumper_chord_) {
-const Node& n = kNodes[focused_];
-if (n.deck == 1) {
-if (n.mirror != kNodeNone) set_focused(n.mirror);
-} else if (n.deck == 0) {
-set_focused(D2_VOL);
-}
-// deck == 2 stays.
-}
-}
-rb_held_ = in.rb;
-if (!in.lb && !in.rb) bumper_chord_ = false;
+    // ---- LB / RB release: mirror, library deck switch, or suppressed ----
+    // A pure tap (!used && !chord) keeps the polar-opposite mirror jump.
+    // In Library Mode that same tap switches active_deck_ without moving focus.
+    // Any new button that rose while the bumper was already held sets *_used_,
+    // so the release does neither. The LB+RB chord latches bumper_chord_.
+    if (in.lb && in.rb) bumper_chord_ = true;
+    if (!in.lb && lb_held_) {
+        if (!lb_used_ && !bumper_chord_) {
+            if (library_mode_) {
+                active_deck_ = 1;
+            } else if (!in.rb) {
+                const Node& n = kNodes[focused_];
+                if (n.deck == 2) {
+                    if (n.mirror != kNodeNone) set_focused(n.mirror);
+                } else if (n.deck == 0) {
+                    set_focused(D1_VOL);
+                }
+            }
+        }
+        lb_used_ = false;
+    }
+    lb_held_ = in.lb;
+    if (!in.rb && rb_held_) {
+        if (!rb_used_ && !bumper_chord_) {
+            if (library_mode_) {
+                active_deck_ = 2;
+            } else if (!in.lb) {
+                const Node& n = kNodes[focused_];
+                if (n.deck == 1) {
+                    if (n.mirror != kNodeNone) set_focused(n.mirror);
+                } else if (n.deck == 0) {
+                    set_focused(D2_VOL);
+                }
+            }
+        }
+        rb_used_ = false;
+    }
+    rb_held_ = in.rb;
+    if (!in.lb && !in.rb) bumper_chord_ = false;
 
-// ---- X: tap = Load on release; hold = loop-size mode (Left Stick only) ----
-// Processed BEFORE the left-stick block so the press frame already gates it.
-if (in.x && !prev_x_) {
-x_held_ = true;
-x_used_for_loop_ = false;
-x_deck_ = active_deck_;
-// No MIDI on press: Load fires on release only when unused for loops.
-} else if (!in.x && x_held_) {
-x_held_ = false;
-if (!x_used_for_loop_) {
-out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
-static_cast<std::uint8_t>(x_deck_ - 1), 44, 127});
-out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
-static_cast<std::uint8_t>(x_deck_ - 1), 44, 0});
-}
-// Reset loop-size repeat state; nav restarts fresh on the next deflection.
-loop_sign_ = 0;
-loop_timer_ms_ = 0;
-nav_active_ = false;
-nav_axis_ = 0;
-nav_sign_ = 0;
-nav_timer_ms_ = 0;
-}
-prev_x_ = in.x;
+    const int ovr = (in.lb && !in.rb) ? 1 : (in.rb && !in.lb) ? 2 : 0;
 
-// ---- Left stick: ALWAYS-ON spatial navigator, or loop sizing under X ----
-if (x_held_) {
-// X held: the left stick NEVER moves the cursor. Up = loop double,
-// Down = loop halve, same edge + 380/160 ms cadence as navigation.
-const int sign = in.lefty < -cfg_.nav_threshold ? -1 // up = double
-: in.lefty > cfg_.nav_threshold ? +1   // down = halve
-: 0;
-if (sign == 0) {
-loop_sign_ = 0; // centered: reset the repeat state
-loop_timer_ms_ = 0;
-} else if (sign != loop_sign_) {
-emit_loop_size(out, sign); // fresh flick: one immediate step
-loop_sign_ = sign;
-loop_timer_ms_ = cfg_.nav_initial_delay_ms;
-} else {
-loop_timer_ms_ -= dt_ms;
-while (loop_timer_ms_ <= 0) {
-emit_loop_size(out, loop_sign_);
-loop_timer_ms_ += cfg_.nav_repeat_ms;
-}
-}
-} else {
-const double ax = std::fabs(in.leftx);
-const double ay = std::fabs(in.lefty);
-int axis = 0, sign = 0;
-if (ax >= cfg_.nav_threshold || ay >= cfg_.nav_threshold) {
-if (ax >= ay) { axis = 1; sign = in.leftx > 0 ? 1 : -1; } // left/right
-else          { axis = 2; sign = in.lefty > 0 ? 1 : -1; } // SDL y+ = down
-}
-if (axis == 0) {
-// Centered: stop navigating, reset repeat state.
-nav_active_ = false;
-nav_axis_ = 0;
-nav_sign_ = 0;
-nav_timer_ms_ = 0;
-} else if (!nav_active_ || axis != nav_axis_ || sign != nav_sign_) {
-// Fresh press or direction change: move one edge immediately.
-move_nav(axis, sign);
-nav_active_ = true;
-nav_axis_ = axis;
-nav_sign_ = sign;
-nav_timer_ms_ = cfg_.nav_initial_delay_ms;
-} else {
-// Continuous stepping: wait initial delay, then every repeat_ms.
-nav_timer_ms_ -= dt_ms;
-while (nav_timer_ms_ <= 0) {
-move_nav(axis, sign);
-nav_timer_ms_ += cfg_.nav_repeat_ms;
-}
-}
-}
+    // ---- X: tap = Load on release; hold = loop-size mode (Left Stick only) ----
+    // Processed BEFORE the left-stick block so the press frame already gates it.
+    // Library Mode gates X off unless a bumper override is active (override wins).
+    if (in.x && !prev_x_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            x_held_ = true;
+            x_used_for_loop_ = false;
+            x_deck_ = ovr;
+        } else if (!library_mode_) {
+            x_held_ = true;
+            x_used_for_loop_ = false;
+            x_deck_ = active_deck_;
+        }
+    } else if (!in.x && x_held_) {
+        x_held_ = false;
+        if (!x_used_for_loop_ && !(library_mode_ && ovr == 0)) {
+            pulse_note(out, x_deck_ - 1, 44);
+        }
+        loop_sign_ = 0;
+        loop_timer_ms_ = 0;
+        reset_nav();
+    }
+    prev_x_ = in.x;
 
-// ---- Right stick: master knob turner (focused [KNOB] node only) ----
-{
-const Node& n = kNodes[focused_];
-if (n.knob) {
-double d;
-if (n.horizontal) {
-// +rightx drives horizontal knobs; fall back to -righty when
-// |rightx| is inside the deadzone.
-d = std::fabs(in.rightx) >= cfg_.deadzone ? static_cast<double>(in.rightx)
-: -static_cast<double>(in.righty);
-} else {
-d = -static_cast<double>(in.righty); // stick up = increase
-}
-const double shaped = shape_stick(d);
-if (shaped != 0.0) {
-KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
-k.value = std::clamp(k.value + shaped * step, 0.0, 127.0);
-emit_cc(out, n.channel, n.cc,
-static_cast<int>(std::lround(k.value)), k.sent);
-}
-}
-}
-// Right stick NEVER moves the cursor.
+    // ---- Left stick ----
+    // L3 (outside Library Mode) freezes the cursor and owns the stick over
+    // both navigation and X loop-sizing. Library Mode browses instead of
+    // walking the graph. Otherwise the stick is the always-on navigator,
+    // or loop sizing while X is held.
+    if (in.l3 && !library_mode_) {
+        reset_nav();
+        loop_sign_ = 0;
+        loop_timer_ms_ = 0;
+    } else if (x_held_ && !(library_mode_ && ovr == 0)) {
+        const int sign = in.lefty < -cfg_.nav_threshold ? -1
+                         : in.lefty > cfg_.nav_threshold ? +1
+                                                          : 0;
+        if (sign == 0) {
+            loop_sign_ = 0;
+            loop_timer_ms_ = 0;
+        } else if (sign != loop_sign_) {
+            emit_loop_size(out, sign);
+            loop_sign_ = sign;
+            loop_timer_ms_ = cfg_.nav_initial_delay_ms;
+        } else {
+            loop_timer_ms_ -= dt_ms;
+            while (loop_timer_ms_ <= 0) {
+                emit_loop_size(out, loop_sign_);
+                loop_timer_ms_ += cfg_.nav_repeat_ms;
+            }
+        }
+    } else if (library_mode_) {
+        int axis = 0, sign = 0;
+        stick_axis(in.leftx, in.lefty, cfg_.nav_threshold, axis, sign);
+        if (axis == 0) {
+            reset_nav();
+        } else if (!nav_active_ || axis != nav_axis_ || sign != nav_sign_) {
+            emit_library_step(out, axis, sign);
+            nav_active_ = true;
+            nav_axis_ = axis;
+            nav_sign_ = sign;
+            nav_timer_ms_ = cfg_.nav_initial_delay_ms;
+        } else {
+            nav_timer_ms_ -= dt_ms;
+            while (nav_timer_ms_ <= 0) {
+                emit_library_step(out, axis, sign);
+                nav_timer_ms_ += cfg_.nav_repeat_ms;
+            }
+        }
+    } else {
+        int axis = 0, sign = 0;
+        stick_axis(in.leftx, in.lefty, cfg_.nav_threshold, axis, sign);
+        if (axis == 0) {
+            reset_nav();
+        } else if (!nav_active_ || axis != nav_axis_ || sign != nav_sign_) {
+            move_nav(axis, sign);
+            nav_active_ = true;
+            nav_axis_ = axis;
+            nav_sign_ = sign;
+            nav_timer_ms_ = cfg_.nav_initial_delay_ms;
+        } else {
+            nav_timer_ms_ -= dt_ms;
+            while (nav_timer_ms_ <= 0) {
+                move_nav(axis, sign);
+                nav_timer_ms_ += cfg_.nav_repeat_ms;
+            }
+        }
+    }
 
-// ---- A: activate / hold the focused [BTN] ----
-if (in.a && !prev_a_) {
-const Node& n = kNodes[focused_];
-if (n.knob) {
-hold_a_ = Hold{}; // A on a knob does nothing
-} else {
-update_hold(hold_a_, true, n.channel, n.note, out);
-}
-} else if (!in.a && prev_a_) {
-update_hold(hold_a_, false, 0, 0, out);
-}
-prev_a_ = in.a;
+    // ---- Right stick: focused knob, frozen while R3 is held or in Library ----
+    if (!in.r3 && !library_mode_) {
+        const Node& n = kNodes[focused_];
+        if (n.knob) {
+            double d;
+            if (n.horizontal) {
+                d = std::fabs(in.rightx) >= cfg_.deadzone ? static_cast<double>(in.rightx)
+                                                            : -static_cast<double>(in.righty);
+            } else {
+                d = -static_cast<double>(in.righty); // stick up = increase
+            }
+            const double shaped = shape_stick(d);
+            if (shaped != 0.0) {
+                KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
+                k.value = std::clamp(k.value + shaped * step, 0.0, 127.0);
+                emit_cc(out, n.channel, n.cc,
+                        static_cast<int>(std::lround(k.value)), k.sent);
+            }
+        }
+    }
 
-// ---- B / Y: instant Loop / Sync on the active deck ----
-update_hold(hold_b_, in.b, active_deck_ - 1, 46, out); // beatloop 4
-update_hold(hold_y_, in.y, active_deck_ - 1, 38, out); // sync
-if (in.y && !prev_y_) {
-// Y also jumps the cursor to the active deck's Sync node.
-set_focused(active_deck_ == 2 ? D2_SYNC : D1_SYNC);
-}
-prev_y_ = in.y;
+    // ---- A: focused button, override Cue, or Library load-and-exit ----
+    // Runs before B / M2 so a same-frame A+B or A+M2 sees the cue hold.
+    if (in.a && !prev_a_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_a_, true, ovr - 1, 37, out);
+        } else if (library_mode_) {
+            const int ch = active_deck_ - 1;
+            pulse_note(out, ch, 44);
+            record_event(active_deck_ == 2 ? "LOAD D2" : "LOAD D1");
+            library_mode_ = false;
+            reset_nav();
+        } else {
+            const Node& n = kNodes[focused_];
+            if (n.knob) hold_a_ = Hold{};
+            else update_hold(hold_a_, true, n.channel, n.note, out);
+        }
+    } else if (!in.a && prev_a_) {
+        update_hold(hold_a_, false, 0, 0, out);
+    }
+    prev_a_ = in.a;
 
-// ---- Instant zone jumps (rising edges, active deck preserved) ----
-if (in.dpad_left && !prev_dpad_left_) // M1 paddle -> Volume
-set_focused(active_deck_ == 2 ? D2_VOL : D1_VOL);
-if (in.dpad_right && !prev_dpad_right_) // M2 paddle -> Play
-set_focused(active_deck_ == 2 ? D2_PLAY : D1_PLAY);
-if (in.l3 && !prev_l3_) // L3 stick click -> Hotcue 1
-set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
-if (in.back && !prev_back_) // Back / View -> Filter
-set_focused(active_deck_ == 2 ? D2_FILTER : D1_FILTER);
-if (in.start && !prev_start_) // Start / Menu -> Crossfader (deck 0: deck kept)
-set_focused(CROSSFADER);
-prev_dpad_left_ = in.dpad_left;
-prev_dpad_right_ = in.dpad_right;
-prev_l3_ = in.l3;
-prev_back_ = in.back;
-prev_start_ = in.start;
+    const bool cue_latch = hold_a_.held && hold_a_.note == 37;
 
-// ---- D-Pad Up/Down: library browse (ch 2 notes 44 / 45, tap) ----
-if (in.dpad_up && !prev_dpad_up_) {
-out.push_back(MidiEvent{MidiEvent::Type::NoteOn, 2, 44, 127});
-out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 2, 44, 0});
-}
-if (in.dpad_down && !prev_dpad_down_) {
-out.push_back(MidiEvent{MidiEvent::Type::NoteOn, 2, 45, 127});
-out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 2, 45, 0});
-}
-prev_dpad_up_ = in.dpad_up;
-prev_dpad_down_ = in.dpad_down;
+    // ---- B: beatloop, cue-play latch, or Library exit ----
+    // A swallowed press must stay swallowed for the whole hold, or the next
+    // frame would start a beatloop (pressed && !held).
+    if (!in.b) {
+        if (hold_b_.held) update_hold(hold_b_, false, 0, 0, out);
+        b_swallowed_ = false;
+    } else if (!b_swallowed_ && !hold_b_.held) {
+        if (cue_latch) {
+            if (ovr != 0) mark_override_used(ovr);
+            emit_cue_play(out);
+            b_swallowed_ = true;
+        } else if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_b_, true, ovr - 1, 46, out);
+        } else if (library_mode_) {
+            library_mode_ = false;
+            reset_nav();
+            b_swallowed_ = true;
+        } else {
+            update_hold(hold_b_, true, active_deck_ - 1, 46, out);
+        }
+    }
 
-// ---- R3 ----
-// LB+RB chord + R3 rising edge: Ultimate Active-Deck Reset — all 7 knobs of
-// the active deck (EQ hi/mid/lo, filter, gain, rate = 64; volume = 100) are
-// latched to their defaults and force-emitted. The single-node R3 path is
-// skipped on that frame, and the chord latch keeps bumper releases silent.
-// Plain R3 rising edge (no chord): reset the focused [KNOB] (force emit), or
-// clear the focused deck hotcue on D1_HC1..4 / D2_HC1..4 (notes 51..54 =
-// 0x33..0x36 per deck channel: ch 0 = Deck 1, ch 1 = Deck 2).
-if (in.r3 && !prev_r3_) {
-if (in.lb && in.rb) {
-bumper_chord_ = true;
-const int ch = active_deck_ - 1; // 0 = Deck 1, 1 = Deck 2
-// {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, GAIN, RATE, VOL.
-static constexpr int kDeckKnobs[7][2] = {
-{2, 64}, {3, 64}, {4, 64}, {5, 64}, {1, 64}, {10, 64}, {7, 100}};
-for (const auto& kd : kDeckKnobs) {
-KnobState& k = knobs_[knob_idx(ch, kd[0])];
-k.value = kd[1];
-k.sent = kd[1];
-out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-static_cast<std::uint8_t>(ch),
-static_cast<std::uint8_t>(kd[0]),
-static_cast<std::uint8_t>(kd[1])});
-}
-record_event(active_deck_ == 2 ? "RESET D2" : "RESET D1");
-} else {
-const Node& n = kNodes[focused_];
-if (n.knob) {
-KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
-k.value = n.def;
-k.sent = n.def;
-out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-static_cast<std::uint8_t>(n.channel),
-static_cast<std::uint8_t>(n.cc),
-static_cast<std::uint8_t>(n.def)});
-        } else if ((n.id >= D1_HC1 && n.id <= D1_HC4) ||
-                   (n.id >= D2_HC1 && n.id <= D2_HC4)) {
-            // Hotcue index 0..3 within the deck (the two decks are separate
-            // enum ranges, so subtract the range base, not D1_HC1).
-            const int k = (n.id >= D2_HC1)
-                              ? static_cast<int>(n.id) - static_cast<int>(D2_HC1)
-                              : static_cast<int>(n.id) - static_cast<int>(D1_HC1);
-const int note = 51 + k;
-out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
-static_cast<std::uint8_t>(n.channel),
-static_cast<std::uint8_t>(note), 127});
-out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
-static_cast<std::uint8_t>(n.channel),
-static_cast<std::uint8_t>(note), 0});
-record_event("CLR HC" + std::to_string(k + 1));
-}
-}
-}
-prev_r3_ = in.r3;
+    // ---- Y: sync (+ cursor jump), override sync (no jump), or gated ----
+    if (!in.y) {
+        if (hold_y_.held) update_hold(hold_y_, false, 0, 0, out);
+        y_swallowed_ = false;
+    } else if (!y_swallowed_ && !hold_y_.held) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_y_, true, ovr - 1, 38, out);
+        } else if (library_mode_) {
+            y_swallowed_ = true;
+        } else {
+            update_hold(hold_y_, true, active_deck_ - 1, 38, out);
+            set_focused(active_deck_ == 2 ? D2_SYNC : D1_SYNC);
+        }
+    }
+    prev_y_ = in.y;
 
-// ---- LT / RT: always-on crossfader (ch 2 CC 8), shares the exact same
-// latched state as the CROSSFADER node. ----
-{
-KnobState& k = knobs_[knob_idx(2, 8)];
-const double lt = shape_trigger(in.lt);
-const double rt = shape_trigger(in.rt);
-if (lt != 0.0 || rt != 0.0) {
-k.value = std::clamp(k.value + (rt - lt) * step, 0.0, 127.0);
-emit_cc(out, 2, 8, static_cast<int>(std::lround(k.value)), k.sent);
-}
-}
+    // ---- M1 (D-pad Left): Volume jump, or PFL on the override deck ----
+    if (in.dpad_left && !prev_dpad_left_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            pulse_note(out, ovr - 1, 43);
+        } else {
+            set_focused(active_deck_ == 2 ? D2_VOL : D1_VOL);
+        }
+    }
+    prev_dpad_left_ = in.dpad_left;
 
-return out;
+    // ---- M2 (D-pad Right): Play jump, cue-play latch, or Play/Pause ----
+    if (in.dpad_right && !prev_dpad_right_) {
+        if (cue_latch) {
+            if (ovr != 0) mark_override_used(ovr);
+            emit_cue_play(out);
+        } else if (ovr != 0) {
+            mark_override_used(ovr);
+            pulse_note(out, ovr - 1, 36);
+        } else {
+            set_focused(active_deck_ == 2 ? D2_PLAY : D1_PLAY);
+        }
+    }
+    prev_dpad_right_ = in.dpad_right;
+
+    // ---- D-pad Up / Down: library browse, or holdable hotcues under override ----
+    if (hold_hc_up_.held) {
+        if (!in.dpad_up) update_hold(hold_hc_up_, false, 0, 0, out);
+    } else if (in.dpad_up && !prev_dpad_up_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_hc_up_, true, ovr - 1, 39, out);
+        } else {
+            pulse_note(out, 2, 44);
+        }
+    }
+    prev_dpad_up_ = in.dpad_up;
+
+    if (hold_hc_down_.held) {
+        if (!in.dpad_down) update_hold(hold_hc_down_, false, 0, 0, out);
+    } else if (in.dpad_down && !prev_dpad_down_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_hc_down_, true, ovr - 1, 40, out);
+        } else {
+            pulse_note(out, 2, 45);
+        }
+    }
+    prev_dpad_down_ = in.dpad_down;
+
+    // ---- Back: Filter jump (also in Library Mode), or hotcue 3 under override ----
+    if (hold_hc_back_.held) {
+        if (!in.back) update_hold(hold_hc_back_, false, 0, 0, out);
+    } else if (in.back && !prev_back_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_hc_back_, true, ovr - 1, 41, out);
+        } else {
+            set_focused(active_deck_ == 2 ? D2_FILTER : D1_FILTER);
+        }
+    }
+    prev_back_ = in.back;
+
+    // ---- Start: Library Mode toggle, or hotcue 4 under override ----
+    if (hold_hc_start_.held) {
+        if (!in.start) update_hold(hold_hc_start_, false, 0, 0, out);
+    } else if (in.start && !prev_start_) {
+        if (ovr != 0) {
+            mark_override_used(ovr);
+            update_hold(hold_hc_start_, true, ovr - 1, 42, out);
+        } else if (library_mode_) {
+            library_mode_ = false;
+            reset_nav();
+            record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
+        } else {
+            enter_library(out);
+        }
+    }
+    prev_start_ = in.start;
+
+    // ---- L3: Deck 1 scratch, or a quick centered tap jumps to Hotcue 1 ----
+    // Library Mode gates the stick click (no scratch, no jump). A rising edge
+    // during override still consumes the bumper so release does not mirror.
+    if (library_mode_) {
+        if (in.l3 && !prev_l3_ && ovr != 0) mark_override_used(ovr);
+        if (l3_scratch_) end_l3_scratch(out);
+        l3_held_ms_ = 0;
+    } else if (in.l3) {
+        if (!prev_l3_) {
+            if (ovr != 0) mark_override_used(ovr);
+            l3_held_ms_ = 0;
+        }
+        l3_held_ms_ += dt_ms;
+        const bool deflect = std::fabs(in.leftx) > cfg_.deadzone ||
+                             std::fabs(in.lefty) > cfg_.deadzone;
+        if (!l3_scratch_ && (l3_held_ms_ >= kScratchArmMs || deflect)) {
+            l3_scratch_ = true;
+            out.push_back(MidiEvent{MidiEvent::Type::NoteOn, 0, 56, 127});
+            scratch_cc_sent_[0] = 64;
+            record_event("SCRATCH D1");
+        }
+        if (l3_scratch_) emit_scratch_cc(out, 0, in.leftx);
+    } else if (prev_l3_) {
+        if (l3_scratch_) end_l3_scratch(out);
+        else set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
+        l3_held_ms_ = 0;
+    }
+    prev_l3_ = in.l3;
+
+    // ---- R3: chord reset on the rising edge; otherwise scratch or quick tap ----
+    // LB+RB+R3 resets immediately and never scratches, including in Library Mode.
+    // A plain quick centered tap (<180 ms, stick inside the deadzone) resets the
+    // focused knob or clears the focused hotcue on release. Hold or deflect
+    // scratches Deck 2. Library Mode gates the plain path.
+    if (in.r3 && !prev_r3_ && in.lb && in.rb) {
+        bumper_chord_ = true;
+        r3_chord_ = true;
+        if (r3_scratch_) end_r3_scratch(out);
+        ultimate_reset(out);
+    } else if (library_mode_) {
+        if (in.r3 && !prev_r3_ && ovr != 0) mark_override_used(ovr);
+        if (r3_scratch_) end_r3_scratch(out);
+        r3_held_ms_ = 0;
+        if (!in.r3) r3_chord_ = false;
+    } else if (r3_chord_) {
+        if (!in.r3) {
+            r3_chord_ = false;
+            r3_held_ms_ = 0;
+        }
+    } else if (in.r3) {
+        if (!prev_r3_) {
+            if (ovr != 0) mark_override_used(ovr);
+            r3_held_ms_ = 0;
+        }
+        r3_held_ms_ += dt_ms;
+        const bool deflect = std::fabs(in.rightx) > cfg_.deadzone ||
+                             std::fabs(in.righty) > cfg_.deadzone;
+        if (!r3_scratch_ && (r3_held_ms_ >= kScratchArmMs || deflect)) {
+            r3_scratch_ = true;
+            out.push_back(MidiEvent{MidiEvent::Type::NoteOn, 1, 56, 127});
+            scratch_cc_sent_[1] = 64;
+            record_event("SCRATCH D2");
+        }
+        if (r3_scratch_) emit_scratch_cc(out, 1, in.rightx);
+    } else if (prev_r3_) {
+        if (r3_scratch_) end_r3_scratch(out);
+        else quick_r3(out);
+        r3_held_ms_ = 0;
+    }
+    prev_r3_ = in.r3;
+
+    // ---- LT / RT: always-on crossfader (ch 2 CC 8), including Library Mode ----
+    {
+        KnobState& k = knobs_[knob_idx(2, 8)];
+        const double lt = shape_trigger(in.lt);
+        const double rt = shape_trigger(in.rt);
+        if (lt != 0.0 || rt != 0.0) {
+            k.value = std::clamp(k.value + (rt - lt) * step, 0.0, 127.0);
+            emit_cc(out, 2, 8, static_cast<int>(std::lround(k.value)), k.sent);
+        }
+    }
+
+    return out;
 }
 
 // ---------------------------------------------------------------------------

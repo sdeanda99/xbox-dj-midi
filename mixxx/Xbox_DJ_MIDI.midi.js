@@ -1,4 +1,4 @@
-/* Xbox DJ MIDI — Spatial Console v3.3 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.4 controller script for Mixxx 2.5.
  *
  * 37-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
@@ -16,9 +16,12 @@
  * Y toggles sync_enabled (SYNC indicator lights while locked).
  * v3.2: note 0x32 = Start/Rew transport node ("start" pulse) per deck.
  * v3.3: notes 0x33..0x36 = hotcue 1..4 clear (R3 on a focused hotcue node).
+ * v3.4: note 0x37 = cue-play latch (play = 1); note 0x38 = scratch touch;
+ *       CC 0x0B = scratch tick; ch3 notes 0x2E/0x2F = library focus prev/next.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
- * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl.
+ * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
+ * and engine.scratchEnable / scratchDisable / scratchTick.
  */
 var XboxDJ = {};
 
@@ -130,6 +133,33 @@ XboxDJ.libraryUp = function (channel, control, value, status, group) {
 
 XboxDJ.libraryDown = function (channel, control, value, status, group) {
     if (isPress(status, value)) engine.setValue("[Library]", "MoveVertical", 1);
+};
+
+// Holding Cue and tapping M2 or B: start playback without a separate play tap.
+XboxDJ.cuePlayLatch = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue(group, "play", 1);
+};
+
+// L3 = deck 1, R3 = deck 2. NoteOn enables the scratch, NoteOff disables it.
+XboxDJ.scratchTouch = function (channel, control, value, status, group) {
+    var d = (group === "[Channel2]" ? 2 : 1);
+    if (isPress(status, value)) engine.scratchEnable(d, 128, 33 + 1 / 3, 1 / 8, (1 / 8) / 32);
+    else engine.scratchDisable(d);
+};
+
+// CC 11 is centered at 64. A zero delta is not a tick.
+XboxDJ.scratchTick = function (channel, control, value, status, group) {
+    var d = (group === "[Channel2]" ? 2 : 1);
+    var dt = value - 64;
+    if (dt !== 0) engine.scratchTick(d, dt);
+};
+
+XboxDJ.libraryFocusPrev = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue("[Library]", "MoveFocusBackward", 1);
+};
+
+XboxDJ.libraryFocusNext = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue("[Library]", "MoveFocusForward", 1);
 };
 
 // ---- Deck knobs (latched relative CCs, 0..127) ---------------------------

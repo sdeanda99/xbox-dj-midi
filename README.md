@@ -1,4 +1,4 @@
-# xbox-dj-midi — Spatial Console v3.3.1
+# xbox-dj-midi — Spatial Console v3.4
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
@@ -105,19 +105,20 @@ active deck):
 |-------|--------|
 | **Left Stick** | Always-on spatial navigation: one step per fresh deflection / direction change, then continuous repeat (380 ms initial delay, 160 ms cadence) along exact graph edges; clamps at boundaries. Never turns knobs. |
 | **Right Stick** | Master knob turner: turns only the focused KNOB (stick up = increase; horizontal knobs use right/left). Latched 0..127, emitted only on integer change; value persists when you leave the node. Never moves the cursor. |
-| **R3** (stick click) | On a focused KNOB: reset it to its default (64; Volume = 100) and force-emit its CC. On a focused hotcue (Hc1–Hc4): clear that hotcue (notes 51–54). Silent on other BTN nodes. |
-| **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. |
-| **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). |
+| **R3** (stick click) | Quick centered tap (release, under 180 ms): on a focused KNOB, reset it to its default (64; Volume = 100) and force-emit its CC; on a focused hotcue (Hc1–Hc4), clear that hotcue (notes 51–54). Silent on other BTN nodes. Hold ≥180 ms or deflect the right stick: scratch Deck 2 (note 56 ch2 + CC 11) and freeze knob turns until release. |
+| **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. While A is holding Cue (note 37), M2 or B pulses cue-play latch (note 55) instead of jumping to Play or toggling the beatloop. |
+| **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). With Cue held, B is the cue-play latch (note 55) instead. In Library Mode, B exits the browser. |
 | **Y** | Instant sync toggle on the active deck, and jumps the cursor to that deck's Sync node. |
 | **X** | Tap (release): load-selected-track on the active deck. Hold: Left Stick up/down sizes the loop (double / halve, 380 ms initial, 160 ms repeat) — the cursor never moves while X is held, and no Load fires on release. |
-| **LB / RB** | Polar-opposite mirror jump **on release** (tap): LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). |
-| **LB + RB + R3** | Ultimate Active-Deck Reset: resets all 7 knobs of the active deck (EQ/filter/gain/rate → 64, Volume → 100), force-emits every CC, and suppresses both mirror jumps until the bumpers are released. |
-| **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. |
-| **D-pad ↑ / ↓** | Library browse up / down (ch2 notes 44 / 45). |
-| **D-pad ← / →** (M1 / M2) | Instant zone jump: Volume of the active deck / Play of the active deck. |
-| **L3** (stick click) | Instant zone jump: Hotcue 1 of the active deck. |
+| **LB / RB** | Pure tap (release, unused): polar-opposite mirror jump. LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). In Library Mode a pure tap switches the active deck (LB = 1, RB = 2) without moving the cursor. |
+| **LB or RB held** | Off-deck override. Exactly one bumper routes new button presses to that deck and does not move focus or the active deck: A = Cue (note 37), A+M2/B = cue-play (note 55), B = beatloop (note 46), Y = Sync (note 38, no jump), X = Load / loop size, M2 = Play (note 36), M1 = PFL (note 43), D-pad Up/Down/Back/Start = holdable hotcues 1–4 (notes 39–42). The right stick still turns the focused knob. Releasing the bumper does not mirror. |
+| **LB + RB + R3** | Ultimate Active-Deck Reset: resets all 7 knobs of the active deck (EQ/filter/gain/rate → 64, Volume → 100), force-emits every CC, and suppresses both mirror jumps until the bumpers are released. This never enters scratch. |
+| **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. Stays live in Library Mode. |
+| **D-pad ↑ / ↓** | Library browse up / down (ch3 notes 44 / 45), including inside Library Mode. Under a bumper hold they are hotcues 1 and 2 instead. |
+| **D-pad ← / →** (M1 / M2) | Instant zone jump: Volume of the active deck / Play of the active deck. M2 while Cue is held is the cue-play latch. |
+| **L3** (stick click) | Quick centered tap (release, under 180 ms): jump to Hotcue 1 of the active deck. Hold ≥180 ms or deflect the left stick: scratch Deck 1 (note 56 ch1 + CC 11). The cursor stays frozen while L3 is held. |
 | **Back** | Instant zone jump: Filter of the active deck. |
-| **Start** | Instant zone jump: Crossfader (active deck unchanged). |
+| **Start** | Toggle Library Mode (focus stays put). Left stick up/down/left/right browses the library (ch3 notes 44/45/46/47, same 380/160 ms cadence). D-pad up/down still steps the list. A loads onto the active deck and exits. B or Start exits. LB/RB taps switch the active deck. Right stick, X, Y, L3, and plain R3 are gated off. |
 
 ## NoteOff hotcue/cue fix
 

@@ -1,10 +1,10 @@
 // Closed-loop validation: Xbox DJ MIDI XML mapping + JS handlers vs captured
 // live ALSA MIDI events (from `aseqdump -p "Xbox DJ MIDI:Xbox DJ MIDI"`).
 //
-// Spatial Console v3.3: 65 bindings (cue + hotcue1..4 dual-bound to NoteOn AND
+// Spatial Console v3.4: 75 bindings (cue + hotcue1..4 dual-bound to NoteOn AND
 // NoteOff; loop double/halve 0x30/0x31; Start/Rew 0x32; hotcue clear
-// 0x33..0x36 per deck) across ch1/ch2/ch3, matching the 37-node LateNight
-// graph.
+// 0x33..0x36; cue-play latch 0x37; scratch touch 0x38 NoteOn+NoteOff; scratch
+// tick CC 0x0B; library focus prev/next 0x2E/0x2F) across ch1/ch2/ch3.
 //
 // Usage: node test_mixxx_mapping.mjs [events.json]   (JSON on stdin if no arg)
 // JSON:  {"events": [{"status": 144, "data1": 36, "data2": 127}, ...]}
@@ -52,7 +52,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("65 <control> entries", controls.length === 65, `found ${controls.length}`);
+check("75 <control> entries", controls.length === 75, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -60,24 +60,25 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-// Per deck: 8 press notes + 4 hotcue-clear notes (NoteOn only, v3.3) +
-// 5 holdables x 2 statuses + 7 CCs = 29 entries.
+// Per deck: 9 press notes (incl. cue-play 0x37) + 4 hotcue-clear notes +
+// 6 holdables x 2 statuses (cue, hotcues, scratch touch) + 8 CCs = 33.
 const deckRows = (g, sOn, sOff, sCc) => [
-    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32"].map((m) => [g, sOn, m]),
+    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37"].map((m) => [g, sOn, m]),
     ...["0x33", "0x34", "0x35", "0x36"].map((m) => [g, sOn, m]),
-    ...["0x25", "0x27", "0x28", "0x29", "0x2A"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
-    ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A"].map((m) => [g, sCc, m]),
+    ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
+    ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B"].map((m) => [g, sCc, m]),
 ];
 const EXPECTED = [
     ...deckRows("[Channel1]", "0x90", "0x80", "0xB0"),
     ...deckRows("[Channel2]", "0x91", "0x81", "0xB1"),
     ["[Library]", "0x92", "0x2C"], ["[Library]", "0x92", "0x2D"],
+    ["[Library]", "0x92", "0x2E"], ["[Library]", "0x92", "0x2F"],
     ["[Master]", "0xB2", "0x01"], ["[Master]", "0xB2", "0x02"], ["[Master]", "0xB2", "0x04"],
     ["[Master]", "0xB2", "0x05"], ["[Master]", "0xB2", "0x08"],
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.3 spec exactly (65 rows)",
+check("routing table matches v3.4 spec exactly (75 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -95,6 +96,18 @@ check("routing table matches v3.3 spec exactly (65 rows)",
     }
     check("cue + hotcue1..4 dual-bound to NoteOn AND NoteOff (stuck-key fix)", dualOK);
 }
+{
+    let scratchOK = true;
+    for (const [sOn, sOff, sCc] of [[0x90, 0x80, 0xB0], [0x91, 0x81, 0xB1]]) {
+        const on = controls.some((c) => c.key === "XboxDJ.scratchTouch" && c.statusNum === sOn && c.midinoNum === 0x38);
+        const off = controls.some((c) => c.key === "XboxDJ.scratchTouch" && c.statusNum === sOff && c.midinoNum === 0x38);
+        const cc = controls.some((c) => c.key === "XboxDJ.scratchTick" && c.statusNum === sCc && c.midinoNum === 0x0B);
+        const latch = controls.filter((c) => c.key === "XboxDJ.cuePlayLatch" && c.midinoNum === 0x37 && c.statusNum === sOn);
+        const latchOff = controls.some((c) => c.key === "XboxDJ.cuePlayLatch" && c.midinoNum === 0x37 && c.statusNum === sOff);
+        if (!on || !off || !cc || latch.length !== 1 || latchOff) scratchOK = false;
+    }
+    check("scratchTouch NoteOn+NoteOff, scratchTick CC 11, cuePlayLatch NoteOn-only", scratchOK);
+}
 
 // ------------------------------------------------------------------- VM ----
 const jsSrc = fs.readFileSync(JS_PATH, "utf8");
@@ -104,6 +117,9 @@ const engine = {
     getValue: (group, key) => { calls.push({ fn: "getValue", args: [group, key] }); return engineState[key] ?? 0; },
     setValue: (group, key, value) => { calls.push({ fn: "setValue", args: [group, key, value] }); },
     setParameter: (group, key, value) => { calls.push({ fn: "setParameter", args: [group, key, value] }); },
+    scratchEnable: (...args) => { calls.push({ fn: "scratchEnable", args }); },
+    scratchDisable: (...args) => { calls.push({ fn: "scratchDisable", args }); },
+    scratchTick: (...args) => { calls.push({ fn: "scratchTick", args }); },
 };
 const script = {
     toggleControl: (group, key) => { calls.push({ fn: "toggleControl", args: [group, key] }); },
@@ -116,8 +132,9 @@ const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "
     "hotcue1Clear", "hotcue2Clear", "hotcue3Clear", "hotcue4Clear",
     "pfl", "loadTrack", "beatloop", "loopDouble", "loopHalve", "startTrack",
     "libraryUp", "libraryDown", "pregain", "eqHigh", "eqMid", "eqLow", "filter",
-    "volume", "rate", "mainGain", "headGain", "masterBalance", "headMix", "crossfader"];
-check("var XboxDJ defined with all 31 handlers",
+    "volume", "rate", "mainGain", "headGain", "masterBalance", "headMix", "crossfader",
+    "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext"];
+check("var XboxDJ defined with all 36 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 

@@ -5,6 +5,22 @@
  "menubar_dy": 21.0,
  "floating_dy": 21.0
  },
+ "D1_JOG": {
+ "anchor": "left",
+ "ax": 0,
+ "dx": 8,
+ "dy": 250.0,
+ "w": 66,
+ "h": 66
+ },
+ "D2_JOG": {
+ "anchor": "center",
+ "ax": 0.5,
+ "dx": 186,
+ "dy": 250.0,
+ "w": 66,
+ "h": 66
+ },
  "D1_CUE": {
  "anchor": "left",
  "ax": 0.0,

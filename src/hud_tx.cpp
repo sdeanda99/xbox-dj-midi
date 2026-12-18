@@ -58,16 +58,20 @@ void HudTx::tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
     const char* left = label_of(mapper.neighbor(f.id, 1, -1));
     const char* right = label_of(mapper.neighbor(f.id, 1, +1));
 
-    char json[640];
+    char json[1024];
     std::snprintf(json, sizeof(json),
                   "{\"connected\":%s,\"deck\":%d,\"id\":\"%s\",\"label\":\"%s\","
                   "\"kind\":\"%s\",\"value\":%d,\"pct\":%d,\"xfade\":%d,"
-                  "\"x_loop\":%s,\"flash\":\"%s\",\"event\":\"%s\","
+                  "\"x_loop\":%s,\"lib_mode\":%s,\"scratch\":%d,\"ovr_deck\":%d,"
+                  "\"flash\":\"%s\",\"event\":\"%s\","
                   "\"up\":\"%s\",\"down\":\"%s\",\"left\":\"%s\",\"right\":\"%s\"}",
                   gamepad_ok ? "true" : "false", mapper.active_deck(),
                   node_id_str(f.id), f.label,
                   f.knob ? "knob" : "btn", value, pct, xfade,
-                  mapper.x_held() ? "true" : "false", flash ? flash : "",
+                  mapper.x_held() ? "true" : "false",
+                  mapper.library_mode() ? "true" : "false",
+                  mapper.scratch_deck(), mapper.override_deck(),
+                  flash ? flash : "",
                   event_active ? event_.c_str() : "",
                   up, down, left, right);
 

@@ -118,6 +118,9 @@ struct HudState {
     std::string flash;     // held face button: "A" / "B" / "X" / "Y" / ""
     std::string event;     // timed event: "RESET D1", "CLR HC3", ...
     std::string up, down, left, right;
+    bool lib_mode = false;
+    int scratch = 0;   // bit 0 = deck 1, bit 1 = deck 2
+    int ovr_deck = 0;  // 1 = LB, 2 = RB, 0 = none
 };
 
 HudState g_state;
@@ -170,6 +173,9 @@ void parse_state(const char* json) {
     json_str(json, "down", g_state.down);
     json_str(json, "left", g_state.left);
     json_str(json, "right", g_state.right);
+    g_state.lib_mode = json_bool(json, "lib_mode");
+    g_state.scratch = json_int(json, "scratch", 0);
+    g_state.ovr_deck = json_int(json, "ovr_deck", 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -650,11 +656,69 @@ void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
     }
 }
 
+// Centered dark pill with a colored stroke. `x`/`w` are the centering span.
+void draw_banner(cairo_t* cr, double x, double y, double w, const char* text, Rgb col) {
+    PangoLayout* layout = pango_cairo_create_layout(cr);
+    PangoFontDescription* desc = pango_font_description_from_string("Sans Bold 11");
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    pango_layout_set_text(layout, text, -1);
+    int tw = 0, th = 0;
+    pango_layout_get_pixel_size(layout, &tw, &th);
+    const double pad_x = 10.0, pad_y = 4.0;
+    const double pw = static_cast<double>(tw) + 2 * pad_x;
+    const double ph = static_cast<double>(th) + 2 * pad_y;
+    double px = x + (w - pw) / 2.0;
+    if (g_hypr.mon_w_log > 0)
+        px = std::clamp(px, 3.0, std::max(3.0, g_hypr.mon_w_log - pw - 3.0));
+    rounded_rect(cr, px, y, pw, ph, ph / 2.0);
+    cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.92);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 1.5);
+    cairo_set_source_rgba(cr, col.r, col.g, col.b, 0.95);
+    cairo_stroke(cr);
+    cairo_set_source_rgb(cr, 0.96, 0.96, 0.97);
+    cairo_move_to(cr, px + pad_x, y + pad_y);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
 // Box top-left for a layout entry, in Cairo (logical) coordinates.
 void box_pos(const CtrlBox& b, double& x, double& y) {
     const double eff_w = std::max(g_hypr.win_w, 1280.0);
     x = g_hypr.win_x + b.ax * eff_w + b.dx;
     y = g_hypr.win_y + b.dy + g_window_ay * (g_hypr.win_h - g_window_ref_h) + (g_hide_menubar ? 0.0 : g_menubar_dy);
+}
+
+// Library border over the bottom Mixxx pane, scratch jog rings, and the
+// bumper-override pill. Drawn even when the focused id is missing.
+void draw_mode_overlays(cairo_t* cr, const HudState& s) {
+    const double y_adj = g_window_ay * (g_hypr.win_h - g_window_ref_h) +
+                         (g_hide_menubar ? 0.0 : g_menubar_dy);
+    if (s.lib_mode) {
+        const double x = g_hypr.win_x + 6.0;
+        const double y = g_hypr.win_y + 412.0 + y_adj;
+        const double w = g_hypr.win_w - 12.0;
+        const double h = g_hypr.win_h - (y - g_hypr.win_y) - 6.0;
+        if (w > 8.0 && h > 8.0) {
+            draw_highlight(cr, x, y, w, h, kPurple, kBorderPx);
+            draw_banner(cr, x, y + 8.0, w, "LIBRARY MODE", kPurple);
+        }
+    }
+    auto jog = [&](const char* id, const char* label, Rgb col) {
+        const auto jit = g_layout.find(id);
+        if (jit == g_layout.end()) return;
+        double jx = 0, jy = 0;
+        box_pos(jit->second, jx, jy);
+        draw_highlight(cr, jx, jy, jit->second.w, jit->second.h, col, kBorderPx);
+        draw_banner(cr, jx - 24.0, jy - 30.0, jit->second.w + 48.0, label, col);
+    };
+    if ((s.scratch & 1) != 0) jog("D1_JOG", "SCRATCH D1", kCyan);
+    if ((s.scratch & 2) != 0) jog("D2_JOG", "SCRATCH D2", kOrange);
+    if (s.ovr_deck == 1 || s.ovr_deck == 2) {
+        const char* text = s.ovr_deck == 1 ? "LB: DECK 1" : "RB: DECK 2";
+        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0, g_hypr.win_w, text, kGold);
+    }
 }
 
 void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
@@ -677,8 +741,7 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
                     g_last_udp_ms, g_hypr.ok, g_hypr.have_mixxx, g_hypr.mixxx_ws, g_hypr.active_ws);
         }
     }
-    if (it == g_layout.end()) return;
-
+    if (it != g_layout.end()) {
     Rgb col = s.deck == 1 ? kCyan : s.deck == 2 ? kOrange : kPurple;
     if (s.flash == "A" || s.flash == "B" || s.flash == "Y") col = kGreen;
     const bool clr = s.event.rfind("CLR HC", 0) == 0;
@@ -707,6 +770,8 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
     }
 
     draw_tag(cr, s, bx, by, it->second.w, it->second.h, col);
+    }
+    draw_mode_overlays(cr, s);
 }
 
 // ---------------------------------------------------------------------------

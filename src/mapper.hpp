@@ -1,12 +1,15 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.3: 37-node explicit spatial graph (Mixxx LateNight layout).
+// Spatial Console v3.4: 37-node explicit spatial graph (Mixxx LateNight layout)
+// plus single-player pro controls.
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner; A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
 // Y = Sync + jump cursor to the active deck's Sync node;
-// D-Pad Left/Right, L3, Back, Start = instant zone jumps;
-// LB/RB tap-on-release polar-mirror jumps; LB+RB+R3 = ultimate active-deck
-// reset (all 7 deck knobs incl. Volume); LT/RT always-on crossfader.
+// D-Pad Left/Right, L3 (quick tap), Back = instant zone jumps;
+// Start toggles Library Mode; LB/RB pure tap = polar-mirror jumps;
+// LB or RB held = off-deck override; LB+RB+R3 = ultimate active-deck reset;
+// L3/R3 hold or deflect = turntable scratch; A-on-Cue + M2/B = cue-play latch;
+// LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
 #include <array>
@@ -96,6 +99,13 @@ std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20);
 NodeId focused() const { return focused_; }
 const Node& focused_node() const { return kNodes[focused_]; }
 int active_deck() const { return active_deck_; } // 1 or 2
+bool library_mode() const { return library_mode_; }
+// Scratch bitmask: bit 0 = L3 / deck 1, bit 1 = R3 / deck 2.
+int scratch_deck() const { return (l3_scratch_ ? 1 : 0) | (r3_scratch_ ? 2 : 0); }
+// 1 = LB held alone, 2 = RB held alone, 0 = neither or both.
+int override_deck() const {
+return lb_held_ && !rb_held_ ? 1 : rb_held_ && !lb_held_ ? 2 : 0;
+}
 bool nav_navigating() const { return nav_active_; } // stick deflected past threshold
 bool button_active() const { return hold_a_.held; } // A held on a [BTN]
 int active_ch() const { return hold_a_.held ? hold_a_.ch : -1; } // A-held button ch, -1 none
@@ -138,6 +148,18 @@ void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>
 void emit_loop_size(std::vector<MidiEvent>& out, int sign); // -1 double, +1 halve
 void set_focused(NodeId n); // updates active_deck when the node belongs to a deck
 void move_nav(int axis, int sign);
+void reset_nav();
+void pulse_note(std::vector<MidiEvent>& out, int ch, int note);
+void mark_override_used(int ovr);
+int scratch_offset(double axis) const;
+void emit_scratch_cc(std::vector<MidiEvent>& out, int ch, double axis);
+void end_l3_scratch(std::vector<MidiEvent>& out);
+void end_r3_scratch(std::vector<MidiEvent>& out);
+void ultimate_reset(std::vector<MidiEvent>& out);
+void quick_r3(std::vector<MidiEvent>& out);
+void enter_library(std::vector<MidiEvent>& out);
+void emit_library_step(std::vector<MidiEvent>& out, int axis, int sign);
+void emit_cue_play(std::vector<MidiEvent>& out);
 void record_event(std::string e) { last_event_ = std::move(e); ++event_seq_; }
 static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
 
@@ -168,7 +190,23 @@ bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 
 // LB / RB tap-on-release state: held flags + the LB+RB chord latch that
 // suppresses mirror jumps after an Ultimate Reset (LB+RB+R3).
+// lb_used_ / rb_used_ latch when a new button rises during that bumper hold,
+// so the release does not mirror (or switch library decks).
 bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
+bool lb_used_ = false, rb_used_ = false;
+
+// Library mode (Start). Scratch latches (L3 = deck 1, R3 = deck 2).
+bool library_mode_ = false;
+bool l3_scratch_ = false, r3_scratch_ = false;
+bool r3_chord_ = false; // this R3 hold is the ultimate reset; never scratch
+bool b_swallowed_ = false; // B rising edge consumed (cue-play or library exit)
+bool y_swallowed_ = false; // Y gated off (library) until release
+int l3_held_ms_ = 0, r3_held_ms_ = 0;
+int scratch_cc_sent_[2] = {64, 64}; // last scratch CC 11 per deck channel
+
+// Hotcue holds under bumper override (notes 39..42). NoteOff uses the
+// channel captured at the press, even if the override ends mid-hold.
+Hold hold_hc_up_, hold_hc_down_, hold_hc_back_, hold_hc_start_;
 
 // Edge trackers for A / R3 / X / Y / zone-jump buttons.
 bool prev_a_ = false, prev_r3_ = false;

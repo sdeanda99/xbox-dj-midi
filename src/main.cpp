@@ -1,7 +1,8 @@
 // xbox-dj-midi: SDL3 Xbox DJ controller -> ALSA Sequencer MIDI translator for Mixxx.
-// Spatial Console v3.3: 37-node LateNight graph HUD, always-on left-stick nav,
-// right-stick knobs, B/Y/X deck actions, LB/RB tap mirror jumps, LB+RB+R3
-// ultimate deck reset, UDP state broadcast for the xbox-dj-hud Wayland overlay.
+// Spatial Console v3.4: 37-node LateNight graph HUD, always-on left-stick nav,
+// right-stick knobs, bumper-hold override, cue-play latch, L3/R3 scratch,
+// Start library mode, LB/RB tap mirror jumps, LB+RB+R3 ultimate deck reset,
+// UDP state broadcast for the xbox-dj-hud Wayland overlay.
 #include "mapper.hpp"
 #include "midi_out.hpp"
 #include "usb_probe.hpp"
@@ -269,7 +270,7 @@ struct SimUdp {
     }
 };
 // ---------------------------------------------------------------------------
-// Dashboard (Spatial Console v3.3: 37-node LateNight graph)
+// Dashboard (Spatial Console v3.4: 37-node LateNight graph)
 // ---------------------------------------------------------------------------
 struct EventLog {
     std::vector<std::string> lines; // chronological, oldest first
@@ -367,7 +368,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.3 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.4 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -390,6 +391,11 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     if (mapper.button_active()) std::printf("\033[1m\033[33m[A]\033[0m ");
     if (mapper.b_held()) std::printf("\033[1m\033[36m[B:LOOP]\033[0m ");
     if (mapper.y_held()) std::printf("\033[1m\033[36m[Y:SYNC]\033[0m ");
+    if (mapper.library_mode()) std::printf("\033[1m\033[45m\033[37m LIBRARY \033[0m ");
+    if (mapper.override_deck() == 1) std::printf("\033[1m\033[46m\033[30m LB: DECK 1 \033[0m ");
+    else if (mapper.override_deck() == 2) std::printf("\033[1m\033[43m\033[30m RB: DECK 2 \033[0m ");
+    if ((mapper.scratch_deck() & 1) != 0) std::printf("\033[1m\033[36m SCRATCH D1 \033[0m ");
+    if ((mapper.scratch_deck() & 2) != 0) std::printf("\033[1m\033[33m SCRATCH D2 \033[0m ");
     std::printf("\n\n");
     // Column headers.
     std::printf("  ");
@@ -433,10 +439,11 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     } else {
         for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
     }
-    std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  X+LStick=LoopSz  "
-                "X=Load(tap)  Y=Sync+Jump  M1/Left=Vol  M2/Right=Play  L3=HC1  "
-                "Back=Filter  Start=Xfade  LB/RB=Mirror  LT/RT=Xfade  R3=Reset/ClrHC  "
-                "LB+RB+R3=DeckReset  DPadUp/Dn=Lib  q=quit\033[0m\n");
+    std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  "
+                "A(Cue)+M2/B=CuePlay  X+LStick=LoopSz  X=Load(tap)  Y=Sync+Jump  "
+                "M1=Vol  M2=Play  L3=HC1/Scratch  R3=Reset/Scratch  Back=Filter  "
+                "Start=Library  LB/RB=Mirror  hold=Override  LT/RT=Xfade  "
+                "LB+RB+R3=DeckReset  q=quit\033[0m\n");
     std::fflush(stdout);
 }
 // ---------------------------------------------------------------------------
@@ -589,7 +596,7 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3.3 (37-node graph, default)\n"
+        "  --monitor              live Spatial Console v3.4 (37-node graph, default)\n"
         "  --sim-udp [HOST:PORT]  read EasySMX X15 telemetry (default 127.0.0.1:45822)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"

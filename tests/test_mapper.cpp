@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3.3 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.4 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -402,7 +402,12 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.l3 = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_HC1, "L3 -> Hotcue 1 D1");
+    check(m.focused() == xboxdj::D1_PLAY && m.scratch_deck() == 0,
+          "L3 press does not jump until release");
+    g.l3 = false;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_HC1 && !m.library_mode(),
+          "L3 quick tap release -> Hotcue 1 D1");
     g = GamepadInput{};
     g.back = true;
     run_col(m, g, 1);
@@ -410,8 +415,18 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.start = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::CROSSFADER && m.active_deck() == 1,
-    "Start -> Crossfader, deck kept");
+    check(m.library_mode() && m.focused() == xboxdj::D1_FILTER && m.active_deck() == 1 &&
+              m.last_event() == "LIBRARY D1",
+          "Start -> Library Mode D1, focus and deck kept");
+    g.start = false;
+    run_col(m, g, 1);
+    g.start = true;
+    run_col(m, g, 1);
+    check(!m.library_mode() && m.focused() == xboxdj::D1_FILTER && m.active_deck() == 1 &&
+              m.last_event() == "LIBRARY D1",
+          "Start again exits Library Mode, focus unchanged");
+    g = GamepadInput{};
+    run_col(m, g, 1);
     // Deck 2.
     ensure_deck(m, 2);
     g = GamepadInput{};
@@ -425,7 +440,11 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.l3 = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_HC1, "L3 -> Hotcue 1 D2");
+    check(m.focused() == xboxdj::D2_PLAY && m.scratch_deck() == 0,
+          "L3 press does not jump until release (deck 2)");
+    g.l3 = false;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_HC1, "L3 quick tap release -> Hotcue 1 D2");
     g = GamepadInput{};
     g.back = true;
     run_col(m, g, 1);
@@ -433,8 +452,17 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.start = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::CROSSFADER && m.active_deck() == 2,
-    "Start -> Crossfader, deck 2 kept");
+    check(m.library_mode() && m.focused() == xboxdj::D2_FILTER && m.active_deck() == 2 &&
+              m.last_event() == "LIBRARY D2",
+          "Start -> Library Mode D2, focus and deck kept");
+    g.start = false;
+    run_col(m, g, 1);
+    g.start = true;
+    run_col(m, g, 1);
+    check(!m.library_mode() && m.focused() == xboxdj::D2_FILTER && m.active_deck() == 2,
+          "Start again exits Library Mode D2, focus unchanged");
+    g = GamepadInput{};
+    run_col(m, g, 1);
     // Edge-only: a held zone button jumps exactly once.
     g = GamepadInput{};
     g.dpad_left = true;
@@ -635,6 +663,8 @@ static void test_bumper_chord_reset() {
     g = GamepadInput{};
     run_col(m, g, 1);
     g.r3 = true;
+    run_col(m, g, 1); // under 180 ms: arm only, reset waits for release
+    g.r3 = false;
     evs = run_col(m, g, 1);
     check(cc_values(evs, 1, 2).size() == 1, "plain R3 still resets after chord");
 }
@@ -655,20 +685,22 @@ static void test_r3_hotcue_clear() {
         check(walk_to(m, c.node), "walk to hotcue node");
         GamepadInput g;
         g.r3 = true;
-        auto evs = run_col(m, g, 2); // held: edge only
+        run_col(m, g, 2); // held under 180 ms: no clear yet
+        g.r3 = false;
+        auto evs = run_col(m, g, 1); // quick tap fires on release
         check(count_note(evs, MidiEvent::Type::NoteOn, c.ch, c.note) == 1 &&
                   has_note(evs, MidiEvent::Type::NoteOff, c.ch, c.note, 0),
                   "R3 on hotcue -> single clear pulse On+Off");
         check(m.last_event() == c.event, "hotcue clear event recorded");
-        g = GamepadInput{};
-        run_col(m, g, 1);
     }
     // R3 on a non-hotcue BTN (Cue) stays silent; chord+R3 on a hotcue does
     // NOT clear (the chord reset takes over).
     walk_to(m, xboxdj::D1_CUE);
     GamepadInput g;
     g.r3 = true;
-    auto evs = run_col(m, g, 2);
+    run_col(m, g, 2);
+    g.r3 = false;
+    auto evs = run_col(m, g, 1);
     check(evs.empty(), "R3 on Cue (non-hotcue BTN) silent");
     walk_to(m, xboxdj::D2_HC2);
     g.lb = true;
@@ -740,7 +772,9 @@ static void test_r3_reset() {
     check(m.knob_value(0, 7) < 100, "Vol D1 lowered below 100");
     g = GamepadInput{};
     g.r3 = true;
-    auto evs = run_col(m, g, 3); // held: edge only
+    run_col(m, g, 3); // held under 180 ms: reset waits for release
+    g.r3 = false;
+    auto evs = run_col(m, g, 1);
     check(m.knob_value(0, 7) == 100, "R3 resets Vol D1 to 100");
     check(cc_values(evs, 0, 7).size() == 1 && evs[0].data2 == 100,
           "R3 force-emits exactly one CC 100");
@@ -752,6 +786,8 @@ static void test_r3_reset() {
     check(m.knob_value(2, 8) != 64, "crossfader moved off default");
     g = GamepadInput{};
     g.r3 = true;
+    run_col(m, g, 1);
+    g.r3 = false;
     evs = run_col(m, g, 1);
     check(m.knob_value(2, 8) == 64 && has_note(evs, MidiEvent::Type::ControlChange, 2, 8, 64),
           "R3 resets Crossfader to 64 with forced CC");
@@ -759,7 +795,9 @@ static void test_r3_reset() {
     walk_to(m, xboxdj::D1_CUE);
     g = GamepadInput{};
     g.r3 = true;
-    evs = run_col(m, g, 2);
+    run_col(m, g, 2);
+    g.r3 = false;
+    evs = run_col(m, g, 1);
     check(evs.empty(), "R3 on [BTN] emits nothing");
 }
 
@@ -874,8 +912,299 @@ static void test_json_config() {
     std::filesystem::remove_all(dir);
 }
 
+// v3.4: cue-play latch, bumper-hold override, scratch, and library mode.
+static void test_v34() {
+    Mapper m;
+    check(walk_to(m, xboxdj::D1_CUE), "v34 walk to Cue D1");
+    const NodeId cue = m.focused();
+    GamepadInput g;
+    g.a = true;
+    run_col(m, g, 1);
+    check(m.button_active() && m.active_note() == 37 && m.focused() == cue, "A holds Cue");
+    g.b = true;
+    auto evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 55) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 0, 55) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+              m.focused() == cue && m.last_event() == "CUE->PLAY D1",
+          "A+B cue-play latch D1, no beatloop, no cursor jump");
+    g.b = false;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0, "swallowed B stays silent");
+    g.dpad_right = true;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 55) == 1 && m.focused() == cue &&
+              m.last_event() == "CUE->PLAY D1",
+          "A+M2 cue-play latch, M2 does not jump to Play");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+
+    // Deck 2 cue-play under RB override, focus stays put.
+    check(m.focused() == xboxdj::D1_CUE, "still on Cue D1");
+    g.rb = true;
+    run_col(m, g, 1);
+    check(m.override_deck() == 2 && m.focused() == xboxdj::D1_CUE, "RB override deck 2, focus stays");
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 37, 127) && m.focused() == xboxdj::D1_CUE,
+          "override A is Cue on deck 2");
+    g.dpad_right = true;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 55) == 1 &&
+              m.last_event() == "CUE->PLAY D2" && m.focused() == xboxdj::D1_CUE &&
+              m.active_deck() == 1,
+          "override cue-play uses the cue channel and does not move focus");
+    g = GamepadInput{};
+    g.a = true;
+    g.rb = true;
+    run_col(m, g, 1); // release M2, keep A+RB
+    g.dpad_right = false;
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 55) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
+          "override A+B cue-play, no beatloop");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_CUE, "used bumper release does not mirror");
+
+    // Override routes the off deck without moving focused_ or active_deck_.
+    g.rb = true;
+    run_col(m, g, 1);
+    g.y = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 38, 127) && m.focused() == xboxdj::D1_CUE &&
+              m.active_deck() == 1 && m.y_held(),
+          "override Y is Sync on deck 2, no cursor jump");
+    g.y = false;
+    g.dpad_left = true;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 43) == 1 && m.focused() == xboxdj::D1_CUE,
+          "override M1 is PFL, no volume jump");
+    g.dpad_left = false;
+    g.dpad_right = true;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 36) == 1 && m.focused() == xboxdj::D1_CUE,
+          "override M2 without Cue A is Play/Pause");
+    g.dpad_right = false;
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 46, 127) && m.focused() == xboxdj::D1_CUE,
+          "override B is beatloop on deck 2");
+    g.b = false;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOff, 1, 46) == 1, "override beatloop NoteOff on ch1");
+    g.dpad_up = true;
+    evs = run_col(m, g, 2);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 39) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 44) == 0,
+          "override D-pad Up is hotcue 1, not a library pulse");
+    g.dpad_up = false;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOff, 1, 39) == 1, "hotcue NoteOff matches pressed channel");
+    g.back = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 41, 127) && m.focused() == xboxdj::D1_CUE,
+          "override Back is hotcue 3");
+    g.back = false;
+    run_col(m, g, 1);
+    g.start = true;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::NoteOn, 1, 42, 127) && !m.library_mode(),
+          "override Start is hotcue 4, not Library Mode");
+    g.start = false;
+    run_col(m, g, 1);
+    g.x = true;
+    run_col(m, g, 1);
+    g.x = false;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 1 && m.focused() == xboxdj::D1_CUE,
+          "override X tap loads deck 2");
+    g.rb = false;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_CUE && m.override_deck() == 0,
+          "RB release after use does not mirror");
+
+    // LB override + X hold loop size, right stick still turns the focused knob.
+    check(walk_to(m, xboxdj::D1_VOL), "v34 walk to Vol D1");
+    const int vol0 = m.knob_value(0, 7);
+    g = GamepadInput{};
+    g.lb = true;
+    run_col(m, g, 1);
+    check(m.override_deck() == 1 && m.focused() == xboxdj::D1_VOL, "LB override deck 1");
+    g.x = true;
+    g.lefty = -1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 48) == 1 && m.focused() == xboxdj::D1_VOL,
+          "override X+LStick loop-doubles deck 1, cursor frozen");
+    g.x = false;
+    g.lefty = 0.0f;
+    g.righty = 1.0f;
+    evs = run_col(m, g, 4);
+    check(m.knob_value(0, 7) < vol0 && m.focused() == xboxdj::D1_VOL,
+          "right stick still turns the focused knob during override");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+
+    // L3 scratch: time arm, stick tick, release is NoteOff (no zone jump).
+    const NodeId before = m.focused();
+    g.l3 = true;
+    evs = run_col(m, g, 8); // 160 ms
+    check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 0 &&
+              m.focused() == before,
+          "L3 under 180 ms centered does not scratch or jump");
+    evs = run_col(m, g, 1); // 180 ms
+    check(m.scratch_deck() == 1 && count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 1 &&
+              m.last_event() == "SCRATCH D1" && m.focused() == before,
+          "L3 at 180 ms enters scratch D1");
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(has_note(evs, MidiEvent::Type::ControlChange, 0, 11, 80) && m.focused() == before,
+          "L3 scratch tick is CC 11 centered at 64");
+    g.l3 = false;
+    g.leftx = 0.0f;
+    evs = run_col(m, g, 1);
+    check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOff, 0, 56) == 1 &&
+              m.focused() == before,
+          "scratch release is NoteOff, not a zone jump");
+
+    // Immediate scratch on deflection, and a quick centered tap still jumps.
+    g.l3 = true;
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(m.scratch_deck() == 1 && count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 1 &&
+              has_note(evs, MidiEvent::Type::ControlChange, 0, 11, 80),
+          "L3 deflection enters scratch on the first frame");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.scratch_deck() == 0, "deflect scratch released");
+    g.l3 = true;
+    run_col(m, g, 1);
+    g.l3 = false;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_HC1 && m.scratch_deck() == 0,
+          "quick centered L3 tap jumps to Hotcue 1");
+
+    // R3 scratch vs quick reset, and LB+RB+R3 never scratches.
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "v34 walk to HiEq D1");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 6);
+    const int eq = m.knob_value(0, 2);
+    check(eq != 64, "eq moved before scratch");
+    g = GamepadInput{};
+    g.r3 = true;
+    g.rightx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(m.scratch_deck() == 2 && count_note(evs, MidiEvent::Type::NoteOn, 1, 56) == 1 &&
+              has_note(evs, MidiEvent::Type::ControlChange, 1, 11, 80) &&
+              m.last_event() == "SCRATCH D2" && m.knob_value(0, 2) == eq &&
+              m.focused() == xboxdj::D1_EQ_HIGH,
+          "R3 deflection scratches deck 2 and freezes the knob");
+    g = GamepadInput{};
+    evs = run_col(m, g, 1);
+    check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOff, 1, 56) == 1 &&
+              m.knob_value(0, 2) == eq,
+          "R3 scratch release does not reset the knob");
+    g.lb = true;
+    g.rb = true;
+    run_col(m, g, 1);
+    g.r3 = true;
+    g.rightx = 1.0f;
+    evs = run_col(m, g, 2);
+    check(m.last_event() == "RESET D1" && m.scratch_deck() == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 56) == 0 &&
+              m.knob_value(0, 2) == 64 && m.focused() == xboxdj::D1_EQ_HIGH,
+          "LB+RB+R3 resets immediately and never scratches");
+    g = GamepadInput{};
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 0, 2).empty() && m.focused() == xboxdj::D1_EQ_HIGH,
+          "chord release is not a second reset");
+
+    // Library mode.
+    check(walk_to(m, xboxdj::D2_FILTER), "v34 walk to Filter D2");
+    check(m.active_deck() == 2, "deck 2 active before library");
+    g = GamepadInput{};
+    g.start = true;
+    run_col(m, g, 1);
+    check(m.library_mode() && m.focused() == xboxdj::D2_FILTER && m.active_deck() == 2 &&
+              m.last_event() == "LIBRARY D2",
+          "Start toggles Library Mode");
+    g = GamepadInput{};
+    g.lefty = -1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 44) == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "library stick up is ch2 note 44");
+    g.lefty = 0.0f;
+    run_col(m, g, 1);
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 47) == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "library stick right is ch2 note 47");
+    g.leftx = -1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 46) == 1, "library stick left is ch2 note 46");
+    g = GamepadInput{};
+    g.dpad_down = true;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 45) == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "library D-pad down is ch2 note 45");
+    g = GamepadInput{};
+    g.lb = true;
+    run_col(m, g, 1);
+    g.lb = false;
+    run_col(m, g, 1);
+    check(m.library_mode() && m.active_deck() == 1 && m.focused() == xboxdj::D2_FILTER,
+          "LB tap in library switches to deck 1 without moving focus");
+    const int filt = m.knob_value(1, 5);
+    g.righty = -1.0f;
+    evs = run_col(m, g, 5);
+    check(evs.empty() && m.knob_value(1, 5) == filt, "right stick gated off in library");
+    g = GamepadInput{};
+    g.y = true;
+    run_col(m, g, 1);
+    check(!m.y_held() && m.focused() == xboxdj::D2_FILTER, "Y gated off in library");
+    g = GamepadInput{};
+    g.x = true;
+    run_col(m, g, 1);
+    g.x = false;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 && m.library_mode(),
+          "X gated off in library");
+    g = GamepadInput{};
+    g.lt = 1.0f;
+    evs = run_col(m, g, 4);
+    check(!cc_values(evs, 2, 8).empty(), "LT crossfader stays active in library");
+    g = GamepadInput{};
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(!m.library_mode() && m.last_event() == "LOAD D1" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "library A loads the active deck and exits");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.start = true;
+    run_col(m, g, 1);
+    check(m.library_mode(), "Start re-enters library");
+    g.start = false;
+    run_col(m, g, 1);
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(!m.library_mode() && count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
+          "B exits library without a beatloop");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(walk_to(m, xboxdj::CROSSFADER), "graph walk still reaches Crossfader after library");
+    check(xboxdj::kNodeCount == 37, "v3.4 keeps 37 nodes");
+}
+
 int main() {
-    std::printf("Spatial Console v3.3 mapper tests\n");
+    std::printf("Spatial Console v3.4 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -891,6 +1220,7 @@ int main() {
     test_r3_reset();
     test_r3_hotcue_clear();
     test_a_activate();
+    test_v34();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();
