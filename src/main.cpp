@@ -1,5 +1,5 @@
 // xbox-dj-midi: SDL3 Xbox DJ controller -> ALSA Sequencer MIDI translator for Mixxx.
-// Spatial Console v3.4: 37-node LateNight graph HUD, always-on left-stick nav,
+// Spatial Console v3.5: 45-node LateNight graph HUD, always-on left-stick nav,
 // right-stick knobs, bumper-hold override, cue-play latch, L3/R3 scratch,
 // Start library mode, LB/RB tap mirror jumps, LB+RB+R3 ultimate deck reset,
 // UDP state broadcast for the xbox-dj-hud Wayland overlay.
@@ -270,7 +270,7 @@ struct SimUdp {
     }
 };
 // ---------------------------------------------------------------------------
-// Dashboard (Spatial Console v3.4: 37-node LateNight graph)
+// Dashboard (Spatial Console v3.5: 45-node LateNight graph)
 // ---------------------------------------------------------------------------
 struct EventLog {
     std::vector<std::string> lines; // chronological, oldest first
@@ -282,8 +282,10 @@ struct EventLog {
 
 // Visual group stacks: the four console columns of the LateNight layout.
 constexpr xboxdj::NodeId kDeck1Stack[] = {
-    xboxdj::D1_START, xboxdj::D1_CUE, xboxdj::D1_PLAY, xboxdj::D1_HC1, xboxdj::D1_HC2,
-    xboxdj::D1_HC3, xboxdj::D1_HC4, xboxdj::D1_SYNC, xboxdj::D1_RATE};
+    xboxdj::D1_START, xboxdj::D1_CUE, xboxdj::D1_PLAY,
+    xboxdj::D1_HC1, xboxdj::D1_HC2, xboxdj::D1_HC3, xboxdj::D1_HC4,
+    xboxdj::D1_HC5, xboxdj::D1_HC6, xboxdj::D1_HC7, xboxdj::D1_HC8,
+    xboxdj::D1_SYNC, xboxdj::D1_RATE};
 constexpr xboxdj::NodeId kMiddleStack[] = {
     xboxdj::D1_EQ_HIGH, xboxdj::D1_EQ_MID, xboxdj::D1_EQ_LOW, xboxdj::D1_FILTER,
     xboxdj::D1_GAIN, xboxdj::D1_PFL, xboxdj::D1_VOL, xboxdj::CROSSFADER,
@@ -292,8 +294,10 @@ constexpr xboxdj::NodeId kMiddleStack[] = {
 constexpr xboxdj::NodeId kMasterStack[] = {
     xboxdj::MASTER_MAIN, xboxdj::MASTER_BAL, xboxdj::MASTER_HEAD, xboxdj::MASTER_HMIX};
 constexpr xboxdj::NodeId kDeck2Stack[] = {
-    xboxdj::D2_START, xboxdj::D2_CUE, xboxdj::D2_PLAY, xboxdj::D2_HC1, xboxdj::D2_HC2,
-    xboxdj::D2_HC3, xboxdj::D2_HC4, xboxdj::D2_SYNC, xboxdj::D2_RATE};
+    xboxdj::D2_START, xboxdj::D2_CUE, xboxdj::D2_PLAY,
+    xboxdj::D2_HC1, xboxdj::D2_HC2, xboxdj::D2_HC3, xboxdj::D2_HC4,
+    xboxdj::D2_HC5, xboxdj::D2_HC6, xboxdj::D2_HC7, xboxdj::D2_HC8,
+    xboxdj::D2_SYNC, xboxdj::D2_RATE};
 constexpr int kStackRows = 15; // tallest group (middle column)
 
 constexpr int kChipWidth = 16; // "[" + label(10) + " " + val(3) + "]"
@@ -368,7 +372,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.4 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.5 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -410,13 +414,13 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     // 15 node rows: DECK 1 | middle (EQ + strips + xfade) | MASTER | DECK 2.
     for (int row = 0; row < kStackRows; ++row) {
         std::printf("  ");
-        draw_chip_slot(kDeck1Stack, 9, row, mapper);
+        draw_chip_slot(kDeck1Stack, 13, row, mapper);
         std::printf("\033[90m |\033[0m ");
         draw_chip_slot(kMiddleStack, kStackRows, row, mapper);
         std::printf("\033[90m |\033[0m ");
         draw_chip_slot(kMasterStack, 4, row, mapper);
         std::printf("\033[90m |\033[0m ");
-        draw_chip_slot(kDeck2Stack, 9, row, mapper);
+        draw_chip_slot(kDeck2Stack, 13, row, mapper);
         std::printf("\n");
     }
     // Focused control detail bar.
@@ -439,11 +443,15 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     } else {
         for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
     }
-    std::printf("\n\033[90mLStick=Move  RStick=Turn  A=Press  B=Loop  "
-                "A(Cue)+M2/B=CuePlay  X+LStick=LoopSz  X=Load(tap)  Y=Sync+Jump  "
-                "M1=Vol  M2=Play  L3=HC1/Scratch  R3=Reset/Scratch  Back=Filter  "
-                "Start=Library  LB/RB=Mirror  hold=Override  LT/RT=Xfade  "
-                "LB+RB+R3=DeckReset  q=quit\033[0m\n");
+    std::printf("\n\033[1mCOMBOS CHEAT SHEET\033[0m\n");
+    std::printf("\033[90m  Cue->Play: Hold A(Cue)+B/M2"
+                "    Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)\033[0m\n");
+    std::printf("\033[90m  Loop: B    Size: Hold X+LStick"
+                "    Deck Reset (no Gain): LB+RB+R3    LT/RT=Xfade    q=quit\033[0m\n");
+    std::printf("\033[90m  JUMPS: M1 Vol  M2 Play  L3 HC1  Back Filter"
+                "  Start Library  LB/RB tap Mirror\033[0m\n");
+    std::printf("\033[90m  HC1-8: A=Hit R3=Clr"
+                "    Off-Deck: Hold LB/RB + A/B/Y/M1/M2\033[0m\n");
     std::fflush(stdout);
 }
 // ---------------------------------------------------------------------------
@@ -596,7 +604,7 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3.4 (37-node graph, default)\n"
+        "  --monitor              live Spatial Console v3.5 (45-node graph, default)\n"
         "  --sim-udp [HOST:PORT]  read EasySMX X15 telemetry (default 127.0.0.1:45822)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"

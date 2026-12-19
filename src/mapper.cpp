@@ -8,18 +8,18 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3.4: 37-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.5: 45-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
 const Node kNodes[kNodeCount] = {
 // ---- DECK 1 ----
 {D1_CUE,     1, false, 0, 0,  37, 0,   false, kNodeNone, D1_PLAY,   kNodeNone, D1_START,    D2_CUE,     "Cue D1"},
-{D1_PLAY,    1, false, 0, 0,  36, 0,   false, D1_CUE,    kNodeNone, kNodeNone, D1_START,    D2_PLAY,    "Play D1"},
-{D1_HC1,     1, false, 0, 0,  39, 0,   false, kNodeNone, D1_PLAY,   D1_START,  D1_HC2,      D2_HC1,     "Hc1 D1"},
-{D1_HC2,     1, false, 0, 0,  40, 0,   false, kNodeNone, D1_PLAY,   D1_HC1,    D1_HC3,      D2_HC2,     "Hc2 D1"},
-{D1_HC3,     1, false, 0, 0,  41, 0,   false, kNodeNone, D1_PLAY,   D1_HC2,    D1_HC4,      D2_HC3,     "Hc3 D1"},
-{D1_HC4,     1, false, 0, 0,  42, 0,   false, D1_SYNC,   D1_PLAY,   D1_HC3,    D1_RATE,     D2_HC4,     "Hc4 D1"},
+{D1_PLAY,    1, false, 0, 0,  36, 0,   false, D1_CUE,    kNodeNone, kNodeNone, D1_HC5,      D2_PLAY,    "Play D1"},
+{D1_HC1,     1, false, 0, 0,  39, 0,   false, kNodeNone, D1_HC5,    D1_START,  D1_HC2,      D2_HC1,     "Hc1 D1"},
+{D1_HC2,     1, false, 0, 0,  40, 0,   false, kNodeNone, D1_HC6,    D1_HC1,    D1_HC3,      D2_HC2,     "Hc2 D1"},
+{D1_HC3,     1, false, 0, 0,  41, 0,   false, kNodeNone, D1_HC7,    D1_HC2,    D1_HC4,      D2_HC3,     "Hc3 D1"},
+{D1_HC4,     1, false, 0, 0,  42, 0,   false, D1_SYNC,   D1_HC8,    D1_HC3,    D1_RATE,     D2_HC4,     "Hc4 D1"},
 {D1_SYNC,    1, false, 0, 0,  38, 0,   false, kNodeNone, D1_RATE,   D1_HC4,    D1_EQ_HIGH,  D2_SYNC,    "Sync D1"},
 {D1_RATE,    1, true,  0, 10,  0, 64,  false, D1_SYNC,   D1_PLAY,   D1_HC4,    D1_EQ_MID,   D2_RATE,    "Rate D1"},
 {D1_EQ_HIGH, 1, true,  0, 2,   0, 64,  false, kNodeNone, D1_EQ_MID, D1_SYNC,   D1_GAIN,     D2_EQ_HIGH, "HiEq D1"},
@@ -46,16 +46,25 @@ const Node kNodes[kNodeCount] = {
 {MASTER_HMIX,0, true,  2, 5,   0, 64,  true,  MASTER_BAL,kNodeNone, MASTER_HEAD,D2_PLAY,    MASTER_HMIX,"HeadMix"},
 // ---- DECK 2 buttons ----
 {D2_CUE,     2, false, 1, 0,  37, 0,   false, kNodeNone, D2_PLAY,   MASTER_BAL,D2_START,    D1_CUE,     "Cue D2"},
-{D2_PLAY,    2, false, 1, 0,  36, 0,   false, D2_CUE,    kNodeNone, MASTER_HMIX,D2_START,   D1_PLAY,    "Play D2"},
-{D2_HC1,     2, false, 1, 0,  39, 0,   false, kNodeNone, D2_PLAY,   D2_START,  D2_HC2,      D1_HC1,     "Hc1 D2"},
-{D2_HC2,     2, false, 1, 0,  40, 0,   false, kNodeNone, D2_PLAY,   D2_HC1,    D2_HC3,      D1_HC2,     "Hc2 D2"},
-{D2_HC3,     2, false, 1, 0,  41, 0,   false, kNodeNone, D2_PLAY,   D2_HC2,    D2_HC4,      D1_HC3,     "Hc3 D2"},
-{D2_HC4,     2, false, 1, 0,  42, 0,   false, D2_SYNC,   D2_PLAY,   D2_HC3,    D2_RATE,     D1_HC4,     "Hc4 D2"},
+{D2_PLAY,    2, false, 1, 0,  36, 0,   false, D2_CUE,    kNodeNone, MASTER_HMIX,D2_HC5,     D1_PLAY,    "Play D2"},
+{D2_HC1,     2, false, 1, 0,  39, 0,   false, kNodeNone, D2_HC5,    D2_START,  D2_HC2,      D1_HC1,     "Hc1 D2"},
+{D2_HC2,     2, false, 1, 0,  40, 0,   false, kNodeNone, D2_HC6,    D2_HC1,    D2_HC3,      D1_HC2,     "Hc2 D2"},
+{D2_HC3,     2, false, 1, 0,  41, 0,   false, kNodeNone, D2_HC7,    D2_HC2,    D2_HC4,      D1_HC3,     "Hc3 D2"},
+{D2_HC4,     2, false, 1, 0,  42, 0,   false, D2_SYNC,   D2_HC8,    D2_HC3,    D2_RATE,     D1_HC4,     "Hc4 D2"},
 {D2_SYNC,    2, false, 1, 0,  38, 0,   false, kNodeNone, D2_RATE,   D2_HC4,    kNodeNone,   D1_SYNC,    "Sync D2"},
 {D2_RATE,    2, true,  1, 10,  0, 64,  false, D2_SYNC,   D2_PLAY,   D2_HC4,    kNodeNone,   D1_RATE,    "Rate D2"},
 // ---- START/REW transport nodes (v3.2) ----
 {D1_START,   1, false, 0, 0,  50, 0,   false, D1_CUE,    D1_PLAY,   D1_PLAY,   D1_HC1,      D2_START,   "Start/Rew D1"},
 {D2_START,   2, false, 1, 0,  50, 0,   false, D2_CUE,    D2_PLAY,   D2_PLAY,   D2_HC1,      D1_START,   "Start/Rew D2"},
+// ---- Hotcues 5–8 (second row). Not contiguous with HC1–4 in the enum. ----
+{D1_HC5,     1, false, 0, 0,  57, 0,   false, D1_HC1,    kNodeNone, D1_PLAY,   D1_HC6,      D2_HC5,     "Hc5 D1"},
+{D1_HC6,     1, false, 0, 0,  58, 0,   false, D1_HC2,    kNodeNone, D1_HC5,    D1_HC7,      D2_HC6,     "Hc6 D1"},
+{D1_HC7,     1, false, 0, 0,  59, 0,   false, D1_HC3,    kNodeNone, D1_HC6,    D1_HC8,      D2_HC7,     "Hc7 D1"},
+{D1_HC8,     1, false, 0, 0,  60, 0,   false, D1_HC4,    kNodeNone, D1_HC7,    D1_RATE,     D2_HC8,     "Hc8 D1"},
+{D2_HC5,     2, false, 1, 0,  57, 0,   false, D2_HC1,    kNodeNone, D2_PLAY,   D2_HC6,      D1_HC5,     "Hc5 D2"},
+{D2_HC6,     2, false, 1, 0,  58, 0,   false, D2_HC2,    kNodeNone, D2_HC5,    D2_HC7,      D1_HC6,     "Hc6 D2"},
+{D2_HC7,     2, false, 1, 0,  59, 0,   false, D2_HC3,    kNodeNone, D2_HC6,    D2_HC8,      D1_HC7,     "Hc7 D2"},
+{D2_HC8,     2, false, 1, 0,  60, 0,   false, D2_HC4,    kNodeNone, D2_HC7,    D2_RATE,     D1_HC8,     "Hc8 D2"},
 };
 
 // Exact enum-name string per node, for HUD telemetry ("id" field).
@@ -68,6 +77,8 @@ static constexpr const char* kNames[kNodeCount] = {
 "MASTER_MAIN", "MASTER_BAL", "MASTER_HEAD", "MASTER_HMIX",
 "D2_CUE", "D2_PLAY", "D2_HC1", "D2_HC2", "D2_HC3", "D2_HC4", "D2_SYNC", "D2_RATE",
 "D1_START", "D2_START",
+"D1_HC5", "D1_HC6", "D1_HC7", "D1_HC8",
+"D2_HC5", "D2_HC6", "D2_HC7", "D2_HC8",
 };
 if (n < D1_CUE || n >= NODE_COUNT) return "";
 return kNames[static_cast<int>(n)];
@@ -124,15 +135,13 @@ void Mapper::reset() {
     lb_used_ = false;
     rb_used_ = false;
     library_mode_ = false;
-    l3_scratch_ = false;
-    r3_scratch_ = false;
-    r3_chord_ = false;
     b_swallowed_ = false;
     y_swallowed_ = false;
-    l3_held_ms_ = 0;
-    r3_held_ms_ = 0;
-    scratch_cc_sent_[0] = 64;
-    scratch_cc_sent_[1] = 64;
+    scratch_deck_ = 0;
+    scratch_stick_ = 0;
+    scratch_angle_valid_ = false;
+    scratch_last_angle_ = 0.0;
+    scratch_accum_ = 0.0;
     last_event_.clear();
     event_seq_ = 0;
     knobs_.fill(KnobState{});
@@ -251,45 +260,22 @@ void Mapper::mark_override_used(int ovr) {
     else if (ovr == 2) rb_used_ = true;
 }
 
-int Mapper::scratch_offset(double axis) const {
-    const int d = static_cast<int>(std::lround(shape_stick(axis) * 16.0));
-    return std::clamp(d, -32, 32);
-}
-
-void Mapper::emit_scratch_cc(std::vector<MidiEvent>& out, int ch, double axis) {
-    const int delta = scratch_offset(axis);
-    if (delta == 0) {
-        scratch_cc_sent_[ch] = 64; // re-arm so the next deflection emits again
-        return;
-    }
-    const int value = 64 + delta;
-    if (value == scratch_cc_sent_[ch]) return;
-    scratch_cc_sent_[ch] = value;
-    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-                             static_cast<std::uint8_t>(ch),
-                             static_cast<std::uint8_t>(11),
-                             static_cast<std::uint8_t>(value)});
-}
-
-void Mapper::end_l3_scratch(std::vector<MidiEvent>& out) {
-    if (!l3_scratch_) return;
-    out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 0, 56, 0});
-    l3_scratch_ = false;
-    scratch_cc_sent_[0] = 64;
-}
-
-void Mapper::end_r3_scratch(std::vector<MidiEvent>& out) {
-    if (!r3_scratch_) return;
-    out.push_back(MidiEvent{MidiEvent::Type::NoteOff, 1, 56, 0});
-    r3_scratch_ = false;
-    scratch_cc_sent_[1] = 64;
+void Mapper::end_scratch(std::vector<MidiEvent>& out) {
+    if (scratch_deck_ == 0) return;
+    out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
+                             static_cast<std::uint8_t>(scratch_deck_ - 1),
+                             56, 0});
+    scratch_deck_ = 0;
+    scratch_stick_ = 0;
+    scratch_angle_valid_ = false;
+    scratch_accum_ = 0.0;
 }
 
 void Mapper::ultimate_reset(std::vector<MidiEvent>& out) {
     const int ch = active_deck_ - 1; // 0 = Deck 1, 1 = Deck 2
-    // {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, GAIN, RATE, VOL.
-    static constexpr int kDeckKnobs[7][2] = {
-        {2, 64}, {3, 64}, {4, 64}, {5, 64}, {1, 64}, {10, 64}, {7, 100}};
+    // {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, RATE, VOL. Gain (CC 1) stays.
+    static constexpr int kDeckKnobs[6][2] = {
+        {2, 64}, {3, 64}, {4, 64}, {5, 64}, {10, 64}, {7, 100}};
     for (const auto& kd : kDeckKnobs) {
         KnobState& k = knobs_[knob_idx(ch, kd[0])];
         k.value = kd[1];
@@ -312,23 +298,35 @@ void Mapper::quick_r3(std::vector<MidiEvent>& out) {
                                  static_cast<std::uint8_t>(n.channel),
                                  static_cast<std::uint8_t>(n.cc),
                                  static_cast<std::uint8_t>(n.def)});
-    } else if ((n.id >= D1_HC1 && n.id <= D1_HC4) ||
-               (n.id >= D2_HC1 && n.id <= D2_HC4)) {
-        const int k = (n.id >= D2_HC1)
-                          ? static_cast<int>(n.id) - static_cast<int>(D2_HC1)
-                          : static_cast<int>(n.id) - static_cast<int>(D1_HC1);
-        const int note = 51 + k;
-        pulse_note(out, n.channel, note);
-        record_event("CLR HC" + std::to_string(k + 1));
+    } else {
+        // HC5–8 are not contiguous with HC4, so they are mapped explicitly.
+        int note = 0;
+        int hc = 0;
+        if (n.id >= D1_HC1 && n.id <= D1_HC4) {
+            hc = static_cast<int>(n.id) - static_cast<int>(D1_HC1) + 1;
+            note = 50 + hc; // 51..54
+        } else if (n.id >= D2_HC1 && n.id <= D2_HC4) {
+            hc = static_cast<int>(n.id) - static_cast<int>(D2_HC1) + 1;
+            note = 50 + hc;
+        } else if (n.id == D1_HC5 || n.id == D2_HC5) {
+            hc = 5; note = 61;
+        } else if (n.id == D1_HC6 || n.id == D2_HC6) {
+            hc = 6; note = 62;
+        } else if (n.id == D1_HC7 || n.id == D2_HC7) {
+            hc = 7; note = 63;
+        } else if (n.id == D1_HC8 || n.id == D2_HC8) {
+            hc = 8; note = 64;
+        }
+        if (note != 0) {
+            pulse_note(out, n.channel, note);
+            record_event("CLR HC" + std::to_string(hc));
+        }
     }
 }
 
 void Mapper::enter_library(std::vector<MidiEvent>& out) {
     if (hold_y_.held) update_hold(hold_y_, false, 0, 0, out);
-    end_l3_scratch(out);
-    end_r3_scratch(out);
-    l3_held_ms_ = 0;
-    r3_held_ms_ = 0;
+    end_scratch(out);
     library_mode_ = true;
     reset_nav();
     record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
@@ -351,8 +349,90 @@ int Mapper::knob_value(int ch, int cc) const {
 }
 
 namespace {
-constexpr int kScratchArmMs = 180;
+// Vinyl scratch: engage outside 0.45, keep tracking down to 0.35, then
+// drop the angle so a return to the rim does not spring backwards.
+// 128 ticks per revolution. SDL +y is down, so CCW decreases atan2.
+constexpr double kScratchEngageRadius = 0.45;
+constexpr double kScratchReleaseRadius = 0.35;
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kScratchTicksPerRad = 128.0 / (2.0 * kPi);
+} // namespace
 
+void Mapper::apply_circular_scratch(const GamepadInput& in, int ovr,
+                                    std::vector<MidiEvent>& out) {
+    const double rL = std::hypot(static_cast<double>(in.leftx), static_cast<double>(in.lefty));
+    const double rR = std::hypot(static_cast<double>(in.rightx), static_cast<double>(in.righty));
+    if (scratch_deck_ != 0 && scratch_deck_ != ovr) end_scratch(out);
+
+    auto stick_xy = [&](int stick, double& sx, double& sy) {
+        if (stick == 1) {
+            sx = in.leftx;
+            sy = in.lefty;
+        } else {
+            sx = in.rightx;
+            sy = in.righty;
+        }
+    };
+
+    if (scratch_deck_ == 0) {
+        if (rL >= kScratchEngageRadius || rR >= kScratchEngageRadius) {
+            scratch_stick_ = (rR > rL) ? 2 : 1;
+            scratch_deck_ = ovr;
+            mark_override_used(ovr);
+            double sx = 0.0, sy = 0.0;
+            stick_xy(scratch_stick_, sx, sy);
+            scratch_last_angle_ = std::atan2(sy, sx);
+            scratch_angle_valid_ = true;
+            scratch_accum_ = 0.0;
+            out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
+                                     static_cast<std::uint8_t>(ovr - 1), 56, 127});
+            record_event(ovr == 2 ? "SCRATCH D2" : "SCRATCH D1");
+        }
+        return;
+    }
+
+    const double sr = scratch_stick_ == 1 ? rL : rR;
+    if (sr < kScratchReleaseRadius) {
+        scratch_angle_valid_ = false;
+        scratch_accum_ = 0.0;
+        const int other = scratch_stick_ == 1 ? 2 : 1;
+        const double other_r = other == 1 ? rL : rR;
+        if (other_r >= kScratchEngageRadius) {
+            scratch_stick_ = other;
+            double sx = 0.0, sy = 0.0;
+            stick_xy(scratch_stick_, sx, sy);
+            scratch_last_angle_ = std::atan2(sy, sx);
+            scratch_angle_valid_ = true;
+        }
+        return;
+    }
+
+    double sx = 0.0, sy = 0.0;
+    stick_xy(scratch_stick_, sx, sy);
+    const double theta = std::atan2(sy, sx);
+    if (!scratch_angle_valid_) {
+        scratch_last_angle_ = theta;
+        scratch_angle_valid_ = true;
+        scratch_accum_ = 0.0;
+        return;
+    }
+    // (-pi, pi]. CCW (dtheta < 0) is forward; CW is rewind.
+    const double dtheta = std::remainder(theta - scratch_last_angle_, 2.0 * kPi);
+    scratch_accum_ += (-dtheta) * kScratchTicksPerRad;
+    int delta = static_cast<int>(std::trunc(scratch_accum_));
+    if (delta != 0) {
+        scratch_accum_ -= static_cast<double>(delta);
+        delta = std::clamp(delta, -63, 63);
+        // Every non-zero frame emits, including a repeat of the same value.
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                                 static_cast<std::uint8_t>(ovr - 1),
+                                 11,
+                                 static_cast<std::uint8_t>(64 + delta)});
+    }
+    scratch_last_angle_ = theta;
+}
+
+namespace {
 // Left-stick dominant axis. sign -1 = up/left, +1 = down/right. 0 = centered.
 void stick_axis(double x, double y, double threshold, int& axis, int& sign) {
     const double ax = std::fabs(x);
@@ -443,15 +523,22 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     }
     prev_x_ = in.x;
 
-    // ---- Left stick ----
-    // L3 (outside Library Mode) freezes the cursor and owns the stick over
-    // both navigation and X loop-sizing. Library Mode browses instead of
-    // walking the graph. Otherwise the stick is the always-on navigator,
-    // or loop sizing while X is held.
-    if (in.l3 && !library_mode_) {
+    // ---- Left stick + vinyl scratch ----
+    // Exactly one bumper, outside Library Mode and not holding X, freezes
+    // navigation and knob turns so a stick can scratch that deck. X loop
+    // sizing takes priority (and ends scratch). Library Mode browses.
+    // Otherwise the stick is the always-on navigator, or loop sizing.
+    const bool scratch_gate = ovr != 0 && !library_mode_ && !x_held_;
+    if (scratch_gate) {
         reset_nav();
         loop_sign_ = 0;
         loop_timer_ms_ = 0;
+        apply_circular_scratch(in, ovr, out);
+    } else {
+        end_scratch(out);
+    }
+    if (scratch_gate) {
+        // Both sticks belong to the scratch gate. Navigation stays frozen.
     } else if (x_held_ && !(library_mode_ && ovr == 0)) {
         const int sign = in.lefty < -cfg_.nav_threshold ? -1
                          : in.lefty > cfg_.nav_threshold ? +1
@@ -508,8 +595,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         }
     }
 
-    // ---- Right stick: focused knob, frozen while R3 is held or in Library ----
-    if (!in.r3 && !library_mode_) {
+    // ---- Right stick: focused knob. Frozen by the scratch gate and Library. ----
+    if (!scratch_gate && !library_mode_) {
         const Node& n = kNodes[focused_];
         if (n.knob) {
             double d;
@@ -673,74 +760,28 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     }
     prev_start_ = in.start;
 
-    // ---- L3: Deck 1 scratch, or a quick centered tap jumps to Hotcue 1 ----
-    // Library Mode gates the stick click (no scratch, no jump). A rising edge
-    // during override still consumes the bumper so release does not mirror.
-    if (library_mode_) {
-        if (in.l3 && !prev_l3_ && ovr != 0) mark_override_used(ovr);
-        if (l3_scratch_) end_l3_scratch(out);
-        l3_held_ms_ = 0;
-    } else if (in.l3) {
-        if (!prev_l3_) {
-            if (ovr != 0) mark_override_used(ovr);
-            l3_held_ms_ = 0;
-        }
-        l3_held_ms_ += dt_ms;
-        const bool deflect = std::fabs(in.leftx) > cfg_.deadzone ||
-                             std::fabs(in.lefty) > cfg_.deadzone;
-        if (!l3_scratch_ && (l3_held_ms_ >= kScratchArmMs || deflect)) {
-            l3_scratch_ = true;
-            out.push_back(MidiEvent{MidiEvent::Type::NoteOn, 0, 56, 127});
-            scratch_cc_sent_[0] = 64;
-            record_event("SCRATCH D1");
-        }
-        if (l3_scratch_) emit_scratch_cc(out, 0, in.leftx);
-    } else if (prev_l3_) {
-        if (l3_scratch_) end_l3_scratch(out);
-        else set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
-        l3_held_ms_ = 0;
+    // ---- L3: rising edge jumps to Hotcue 1 (no scratch) ----
+    // Library Mode gates the jump. A rising edge during override consumes
+    // the bumper so release does not mirror.
+    if (in.l3 && !prev_l3_) {
+        if (ovr != 0) mark_override_used(ovr);
+        else if (!library_mode_) set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
     }
     prev_l3_ = in.l3;
 
-    // ---- R3: chord reset on the rising edge; otherwise scratch or quick tap ----
-    // LB+RB+R3 resets immediately and never scratches, including in Library Mode.
-    // A plain quick centered tap (<180 ms, stick inside the deadzone) resets the
-    // focused knob or clears the focused hotcue on release. Hold or deflect
-    // scratches Deck 2. Library Mode gates the plain path.
-    if (in.r3 && !prev_r3_ && in.lb && in.rb) {
-        bumper_chord_ = true;
-        r3_chord_ = true;
-        if (r3_scratch_) end_r3_scratch(out);
-        ultimate_reset(out);
-    } else if (library_mode_) {
-        if (in.r3 && !prev_r3_ && ovr != 0) mark_override_used(ovr);
-        if (r3_scratch_) end_r3_scratch(out);
-        r3_held_ms_ = 0;
-        if (!in.r3) r3_chord_ = false;
-    } else if (r3_chord_) {
-        if (!in.r3) {
-            r3_chord_ = false;
-            r3_held_ms_ = 0;
+    // ---- R3: rising edge. LB+RB+R3 resets (never scratches). ----
+    // Otherwise a single bumper consumes the click, and a plain press resets
+    // the focused knob or clears the focused hotcue. Library Mode gates that.
+    if (in.r3 && !prev_r3_) {
+        if (in.lb && in.rb) {
+            bumper_chord_ = true;
+            end_scratch(out);
+            ultimate_reset(out);
+        } else if (ovr != 0) {
+            mark_override_used(ovr);
+        } else if (!library_mode_) {
+            quick_r3(out);
         }
-    } else if (in.r3) {
-        if (!prev_r3_) {
-            if (ovr != 0) mark_override_used(ovr);
-            r3_held_ms_ = 0;
-        }
-        r3_held_ms_ += dt_ms;
-        const bool deflect = std::fabs(in.rightx) > cfg_.deadzone ||
-                             std::fabs(in.righty) > cfg_.deadzone;
-        if (!r3_scratch_ && (r3_held_ms_ >= kScratchArmMs || deflect)) {
-            r3_scratch_ = true;
-            out.push_back(MidiEvent{MidiEvent::Type::NoteOn, 1, 56, 127});
-            scratch_cc_sent_[1] = 64;
-            record_event("SCRATCH D2");
-        }
-        if (r3_scratch_) emit_scratch_cc(out, 1, in.rightx);
-    } else if (prev_r3_) {
-        if (r3_scratch_) end_r3_scratch(out);
-        else quick_r3(out);
-        r3_held_ms_ = 0;
     }
     prev_r3_ = in.r3;
 

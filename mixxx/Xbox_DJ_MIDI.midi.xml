@@ -3,7 +3,7 @@
   <info>
     <name>Xbox DJ MIDI</name>
     <author>xbox-dj-midi</author>
-    <description>Xbox controller Spatial Console v3.4 Mixxx LateNight dual-deck mapping via xbox-dj-midi ALSA bridge</description>
+    <description>Xbox controller Spatial Console v3.5 Mixxx LateNight dual-deck mapping via xbox-dj-midi ALSA bridge</description>
   </info>
   <controller id="Xbox DJ MIDI">
     <scriptfiles>
@@ -132,6 +132,62 @@
         <midino>0x2A</midino>
         <options><script-binding/></options>
       </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue5</key>
+        <status>0x90</status>
+        <midino>0x39</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue5</key>
+        <status>0x80</status>
+        <midino>0x39</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue6</key>
+        <status>0x90</status>
+        <midino>0x3A</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue6</key>
+        <status>0x80</status>
+        <midino>0x3A</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue7</key>
+        <status>0x90</status>
+        <midino>0x3B</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue7</key>
+        <status>0x80</status>
+        <midino>0x3B</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue8</key>
+        <status>0x90</status>
+        <midino>0x3C</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue8</key>
+        <status>0x80</status>
+        <midino>0x3C</midino>
+        <options><script-binding/></options>
+      </control>
       <!-- Deck 1 press/toggle notes -->
       <control>
         <group>[Channel1]</group>
@@ -217,6 +273,35 @@
         <key>XboxDJ.hotcue4Clear</key>
         <status>0x90</status>
         <midino>0x36</midino>
+        <options><script-binding/></options>
+      </control>
+      <!-- Hotcue clear (v3.5): R3 on focused Hc5..Hc8 -> notes 0x3D..0x40. -->
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue5Clear</key>
+        <status>0x90</status>
+        <midino>0x3D</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue6Clear</key>
+        <status>0x90</status>
+        <midino>0x3E</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue7Clear</key>
+        <status>0x90</status>
+        <midino>0x3F</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel1]</group>
+        <key>XboxDJ.hotcue8Clear</key>
+        <status>0x90</status>
+        <midino>0x40</midino>
         <options><script-binding/></options>
       </control>
       <!-- ============ Deck 2: [Channel2], MIDI ch 2 (CCs 0xB1) ============ -->
@@ -340,6 +425,62 @@
         <midino>0x2A</midino>
         <options><script-binding/></options>
       </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue5</key>
+        <status>0x91</status>
+        <midino>0x39</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue5</key>
+        <status>0x81</status>
+        <midino>0x39</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue6</key>
+        <status>0x91</status>
+        <midino>0x3A</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue6</key>
+        <status>0x81</status>
+        <midino>0x3A</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue7</key>
+        <status>0x91</status>
+        <midino>0x3B</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue7</key>
+        <status>0x81</status>
+        <midino>0x3B</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue8</key>
+        <status>0x91</status>
+        <midino>0x3C</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue8</key>
+        <status>0x81</status>
+        <midino>0x3C</midino>
+        <options><script-binding/></options>
+      </control>
       <!-- Deck 2 press/toggle notes -->
       <control>
         <group>[Channel2]</group>
@@ -427,6 +568,35 @@
         <midino>0x36</midino>
         <options><script-binding/></options>
       </control>
+      <!-- Hotcue clear (v3.5): R3 on focused Hc5..Hc8 -> notes 0x3D..0x40. -->
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue5Clear</key>
+        <status>0x91</status>
+        <midino>0x3D</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue6Clear</key>
+        <status>0x91</status>
+        <midino>0x3E</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue7Clear</key>
+        <status>0x91</status>
+        <midino>0x3F</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Channel2]</group>
+        <key>XboxDJ.hotcue8Clear</key>
+        <status>0x91</status>
+        <midino>0x40</midino>
+        <options><script-binding/></options>
+      </control>
       <!-- ============ Master / Library: MIDI ch 3 (notes 0x92, CCs 0xB2) ============ -->
       <control>
         <group>[Library]</group>
@@ -477,7 +647,7 @@
         <midino>0x08</midino>
         <options><script-binding/></options>
       </control>
-      <!-- v3.4: cue-play latch, scratch touch/tick, library focus -->
+      <!-- v3.4/v3.5: cue-play latch, scratch touch/tick, library focus -->
       <control>
         <group>[Channel1]</group>
         <key>XboxDJ.cuePlayLatch</key>

@@ -1,10 +1,11 @@
 // Closed-loop validation: Xbox DJ MIDI XML mapping + JS handlers vs captured
 // live ALSA MIDI events (from `aseqdump -p "Xbox DJ MIDI:Xbox DJ MIDI"`).
 //
-// Spatial Console v3.4: 75 bindings (cue + hotcue1..4 dual-bound to NoteOn AND
+// Spatial Console v3.5: 99 bindings (cue + hotcue1..8 dual-bound to NoteOn AND
 // NoteOff; loop double/halve 0x30/0x31; Start/Rew 0x32; hotcue clear
-// 0x33..0x36; cue-play latch 0x37; scratch touch 0x38 NoteOn+NoteOff; scratch
-// tick CC 0x0B; library focus prev/next 0x2E/0x2F) across ch1/ch2/ch3.
+// 0x33..0x36 and 0x3D..0x40; cue-play latch 0x37; scratch touch 0x38
+// NoteOn+NoteOff; scratch tick CC 0x0B; hotcue 5..8 notes 0x39..0x3C;
+// library focus prev/next 0x2E/0x2F) across ch1/ch2/ch3.
 //
 // Usage: node test_mixxx_mapping.mjs [events.json]   (JSON on stdin if no arg)
 // JSON:  {"events": [{"status": 144, "data1": 36, "data2": 127}, ...]}
@@ -52,7 +53,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("75 <control> entries", controls.length === 75, `found ${controls.length}`);
+check("99 <control> entries", controls.length === 99, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -60,12 +61,12 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-// Per deck: 9 press notes (incl. cue-play 0x37) + 4 hotcue-clear notes +
-// 6 holdables x 2 statuses (cue, hotcues, scratch touch) + 8 CCs = 33.
+// Per deck: 9 press notes (incl. cue-play 0x37) + 8 hotcue-clear notes +
+// 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch) + 8 CCs = 45.
 const deckRows = (g, sOn, sOff, sCc) => [
     ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37"].map((m) => [g, sOn, m]),
-    ...["0x33", "0x34", "0x35", "0x36"].map((m) => [g, sOn, m]),
-    ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
+    ...["0x33", "0x34", "0x35", "0x36", "0x3D", "0x3E", "0x3F", "0x40"].map((m) => [g, sOn, m]),
+    ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38", "0x39", "0x3A", "0x3B", "0x3C"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
     ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B"].map((m) => [g, sCc, m]),
 ];
 const EXPECTED = [
@@ -78,14 +79,17 @@ const EXPECTED = [
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.4 spec exactly (75 rows)",
+check("routing table matches v3.5 spec exactly (99 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
-// NoteOff fix: cue + hotcue1..4 must be bound to BOTH NoteOn and NoteOff on
+// NoteOff fix: cue + hotcue1..8 must be bound to BOTH NoteOn and NoteOff on
 // every deck, so a release (0x8n) reaches the same handler and clears the key.
 {
-    const holdNotes = { cue: 0x25, hotcue1: 0x27, hotcue2: 0x28, hotcue3: 0x29, hotcue4: 0x2A };
+    const holdNotes = {
+        cue: 0x25, hotcue1: 0x27, hotcue2: 0x28, hotcue3: 0x29, hotcue4: 0x2A,
+        hotcue5: 0x39, hotcue6: 0x3A, hotcue7: 0x3B, hotcue8: 0x3C,
+    };
     let dualOK = true;
     for (const [k, note] of Object.entries(holdNotes)) {
         for (const [sOn, sOff] of [[0x90, 0x80], [0x91, 0x81]]) {
@@ -94,7 +98,7 @@ check("routing table matches v3.4 spec exactly (75 rows)",
             if (!on || !off) dualOK = false;
         }
     }
-    check("cue + hotcue1..4 dual-bound to NoteOn AND NoteOff (stuck-key fix)", dualOK);
+    check("cue + hotcue1..8 dual-bound to NoteOn AND NoteOff (stuck-key fix)", dualOK);
 }
 {
     let scratchOK = true;
@@ -129,12 +133,14 @@ vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
 const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "hotcue4",
+    "hotcue5", "hotcue6", "hotcue7", "hotcue8",
     "hotcue1Clear", "hotcue2Clear", "hotcue3Clear", "hotcue4Clear",
+    "hotcue5Clear", "hotcue6Clear", "hotcue7Clear", "hotcue8Clear",
     "pfl", "loadTrack", "beatloop", "loopDouble", "loopHalve", "startTrack",
     "libraryUp", "libraryDown", "pregain", "eqHigh", "eqMid", "eqLow", "filter",
     "volume", "rate", "mainGain", "headGain", "masterBalance", "headMix", "crossfader",
     "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext"];
-check("var XboxDJ defined with all 36 handlers",
+check("var XboxDJ defined with all 44 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -193,14 +199,13 @@ for (const [group, label] of DECKS) {
         && anyCall(F("setValue", group, "cue_default", (v) => v === 0))]);
     FEATURES.push([`${label} Sync toggle`,
         anyCall(F("toggleControl", group, "sync_enabled"))]);
-    for (let i = 1; i <= 4; ++i)
+    for (let i = 1; i <= 8; ++i)
         FEATURES.push([`${label} Hotcue ${i} press & release`,
             anyCall(F("setValue", group, `hotcue_${i}_activate`, (v) => v === 1))
             && anyCall(F("setValue", group, `hotcue_${i}_activate`, (v) => v === 0))]);
-    // v3.3: R3 on a focused hotcue node clears it (notes 0x33..0x36). The
-    // self-test sweep services every hotcue node on both decks, so all four
-    // clear pulses appear per deck.
-    for (let i = 1; i <= 4; ++i)
+    // R3 on a focused hotcue clears it (notes 0x33..0x36 and 0x3D..0x40).
+    // The self-test sweep services every hotcue node on both decks.
+    for (let i = 1; i <= 8; ++i)
         FEATURES.push([`${label} Hotcue ${i} clear pulse`,
             anyCall(F("setValue", group, `hotcue_${i}_clear`, (v) => v === 1))]);
     FEATURES.push([`${label} PFL`, anyCall(F("toggleControl", group, "pfl"))]);

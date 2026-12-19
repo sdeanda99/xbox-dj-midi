@@ -1,9 +1,10 @@
-// Spatial Console v3.4 self-test: every rule and all 37 graph nodes, driven by
+// Spatial Console v3.5 self-test: every rule and all 45 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <optional>
@@ -88,7 +89,7 @@ std::optional<PathStep> bfs_path(xboxdj::NodeId from,
 } // namespace
 
 int run_self_test(int delay_ms, int wait_subscriber_ms) {
-    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.4) ===\n");
+    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.5) ===\n");
 
     xboxdj::MidiOut midi;
     std::string err;
@@ -504,7 +505,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         idle(1);
     }
 
-    // --- P6: visit all 37 nodes: turn every KNOB, press every BTN ---
+    // --- P6: visit all 45 nodes: turn every KNOB, press every BTN ---
     {
         std::vector<bool> visited(xboxdj::kNodeCount, false);
         visited[mapper.focused()] = true;
@@ -532,28 +533,30 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             run(g, 2);
             g.a = false;
             run(g, 1);
-            // v3.3: hotcue nodes also answer R3 with a clear pulse (51..54).
+            // Hotcue nodes also answer R3 with a clear pulse.
+            // HC1–4 are notes 51..54. HC5–8 are notes 61..64 (not contiguous).
+            auto clear_note_of = [](xboxdj::NodeId nid) -> int {
+                if (nid >= xboxdj::D1_HC1 && nid <= xboxdj::D1_HC4)
+                    return 51 + (static_cast<int>(nid) - static_cast<int>(xboxdj::D1_HC1));
+                if (nid >= xboxdj::D2_HC1 && nid <= xboxdj::D2_HC4)
+                    return 51 + (static_cast<int>(nid) - static_cast<int>(xboxdj::D2_HC1));
+                if (nid == xboxdj::D1_HC5 || nid == xboxdj::D2_HC5) return 61;
+                if (nid == xboxdj::D1_HC6 || nid == xboxdj::D2_HC6) return 62;
+                if (nid == xboxdj::D1_HC7 || nid == xboxdj::D2_HC7) return 63;
+                if (nid == xboxdj::D1_HC8 || nid == xboxdj::D2_HC8) return 64;
+                return 0;
+            };
             bool hc_ok = true;
-            if (id >= xboxdj::D1_HC1 && id <= xboxdj::D1_HC4) {
-                const int note = 51 + (static_cast<int>(id) - static_cast<int>(xboxdj::D1_HC1));
+            const int clear_note = clear_note_of(id);
+            if (clear_note != 0) {
                 xboxdj::GamepadInput r;
                 r.r3 = true;
                 run(r, 1);
                 r = xboxdj::GamepadInput{};
                 run(r, 1);
                 auto w2 = window(mark);
-                hc_ok = count_note(w2, xboxdj::MidiEvent::Type::NoteOn, n.channel, note) == 1 &&
-                        has_note(w2, xboxdj::MidiEvent::Type::NoteOff, n.channel, note, 0);
-            } else if (id >= xboxdj::D2_HC1 && id <= xboxdj::D2_HC4) {
-                const int note = 51 + (static_cast<int>(id) - static_cast<int>(xboxdj::D2_HC1));
-                xboxdj::GamepadInput r;
-                r.r3 = true;
-                run(r, 1);
-                r = xboxdj::GamepadInput{};
-                run(r, 1);
-                auto w2 = window(mark);
-                hc_ok = count_note(w2, xboxdj::MidiEvent::Type::NoteOn, n.channel, note) == 1 &&
-                        has_note(w2, xboxdj::MidiEvent::Type::NoteOff, n.channel, note, 0);
+                hc_ok = count_note(w2, xboxdj::MidiEvent::Type::NoteOn, n.channel, clear_note) == 1 &&
+                        has_note(w2, xboxdj::MidiEvent::Type::NoteOff, n.channel, clear_note, 0);
             }
             idle(1);
             auto w = window(mark);
@@ -617,7 +620,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             const xboxdj::Node& n = xboxdj::kNodes[i];
             if (n.knob && mapper.knob_value(n.channel, n.cc) == n.def) latches_moved = false;
         }
-        add("P6 sweep all 37 nodes", "37 visited, 19 unique CCs, latches moved",
+        add("P6 sweep all 45 nodes", "45 visited, 19 unique CCs, latches moved",
             sweep_ok && visited_count == xboxdj::kNodeCount && cc_pairs.size() == 19 &&
                 latches_moved,
             "visited=" + std::to_string(visited_count) + " cc_pairs=" +
@@ -707,13 +710,49 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 mapper.last_event() == "CLR HC4",
             "ons=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 54)) +
                 " event=" + mapper.last_event());
+        walk_to(xboxdj::D1_HC5);
+        mark = all.size();
+        g = xboxdj::GamepadInput{};
+        g.r3 = true;
+        run(g, 1);
+        g.r3 = false;
+        run(g, 1);
+        idle(1);
+        w = window(mark);
+        add("P7b R3 on Hc5 D1 -> clear pulse", "NoteOn+NoteOff ch0 61, event CLR HC5",
+            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 61) == 1 &&
+                has_note(w, xboxdj::MidiEvent::Type::NoteOff, 0, 61, 0) &&
+                mapper.last_event() == "CLR HC5",
+            "ons=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 61)) +
+                " event=" + mapper.last_event());
+        walk_to(xboxdj::D2_HC8);
+        mark = all.size();
+        g = xboxdj::GamepadInput{};
+        g.r3 = true;
+        run(g, 1);
+        g.r3 = false;
+        run(g, 1);
+        idle(1);
+        w = window(mark);
+        add("P7b R3 on Hc8 D2 -> clear pulse", "NoteOn+NoteOff ch1 64, event CLR HC8",
+            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 64) == 1 &&
+                has_note(w, xboxdj::MidiEvent::Type::NoteOff, 1, 64, 0) &&
+                mapper.last_event() == "CLR HC8",
+            "ons=" + std::to_string(count_note(w, xboxdj::MidiEvent::Type::NoteOn, 1, 64)) +
+                " event=" + mapper.last_event());
     }
 
-    // --- P7c: v3.3 LB+RB+R3 = Ultimate Active-Deck Reset (7 knobs incl. Vol) ---
+    // --- P7c: LB+RB+R3 resets 6 knobs and leaves Gain (CC 1) untouched ---
     {
         ensure_deck(1);
-        walk_to(xboxdj::D1_VOL);
+        walk_to(xboxdj::D1_GAIN);
         xboxdj::GamepadInput g;
+        g.righty = -1.0f;
+        run(g, 8);
+        idle(1);
+        const int gain = mapper.knob_value(0, 1);
+        walk_to(xboxdj::D1_VOL);
+        g = xboxdj::GamepadInput{};
         g.righty = 1.0f; // Vol down off its default
         run(g, 5);
         idle(1);
@@ -739,16 +778,22 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 ++cc7;
                 if (e.data2 == 100) cc7_100 = true;
             }
-        const bool all7 = mapper.knob_value(0, 1) == 64 && mapper.knob_value(0, 2) == 64 &&
-                          mapper.knob_value(0, 3) == 64 && mapper.knob_value(0, 4) == 64 &&
-                          mapper.knob_value(0, 5) == 64 && mapper.knob_value(0, 10) == 64 &&
-                          mapper.knob_value(0, 7) == 100;
+        int cc1 = 0;
+        for (const auto& e : w)
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 &&
+                e.data1 == 1)
+                ++cc1;
+        const bool six = mapper.knob_value(0, 2) == 64 && mapper.knob_value(0, 3) == 64 &&
+                         mapper.knob_value(0, 4) == 64 && mapper.knob_value(0, 5) == 64 &&
+                         mapper.knob_value(0, 10) == 64 && mapper.knob_value(0, 7) == 100 &&
+                         mapper.knob_value(0, 1) == gain && gain != 64;
         add("P7c LB+RB+R3 Ultimate Reset D1",
-            "7 knobs reset (Vol 100), CC7 forced once, RESET D1",
-            lowered < 100 && all7 && cc7 == 1 && cc7_100 &&
+            "6 knobs reset, Gain kept, no CC1, RESET D1",
+            lowered < 100 && six && cc7 == 1 && cc7_100 && cc1 == 0 &&
                 mapper.last_event() == "RESET D1" &&
                 mapper.focused() == xboxdj::D1_VOL && mapper.active_deck() == 1,
-            "lowered=" + std::to_string(lowered) + " cc7=" + std::to_string(cc7) +
+            "lowered=" + std::to_string(lowered) + " gain=" + std::to_string(gain) +
+                " cc1=" + std::to_string(cc1) + " cc7=" + std::to_string(cc7) +
                 " event=" + mapper.last_event() + " focused=" + label_of(mapper.focused()));
     }
 
@@ -879,12 +924,14 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             else
                 note_pairs.insert(e.channel * 256 + e.data1);
         }
-        // 19 knob CCs; notes: ch0 = 8 node buttons + Load 44 + Loop 46 + loop-size
-        // 48/49 + Start 50 + hotcue-clear 51..54 = 17, ch1 = 8 node buttons +
-        // Loop 46 + loop-size 48/49 + Start 50 + hotcue-clear 51..54 = 16, plus
-        // library 44/45 on ch2 = 2 -> 35 unique (ch, note) pairs.
-        add("P12 unique MIDI pairs", "19 CC pairs, 35 note pairs",
-        cc_pairs.size() == 19 && note_pairs.size() == 35,
+        // 19 knob CCs. Scratch CC 11 is emitted only in P13, after this total.
+        // Notes: ch0 = 8 node buttons + Load 44 + Loop 46 + loop-size 48/49 +
+        // Start 50 + hotcue-clear 51..54 + hotcue 57..60 + clear 61..64 = 25.
+        // ch1 = 8 node buttons + Loop 46 + loop-size 48/49 + Start 50 +
+        // hotcue-clear 51..54 + hotcue 57..60 + clear 61..64 = 24.
+        // Library 44/45 on ch2 = 2. 25 + 24 + 2 = 51 unique (ch, note) pairs.
+        add("P12 unique MIDI pairs", "19 CC pairs, 51 note pairs",
+        cc_pairs.size() == 19 && note_pairs.size() == 51,
             "cc=" + std::to_string(cc_pairs.size()) + " notes=" +
                 std::to_string(note_pairs.size()));
         add("P12 graph walks intact", "every BFS step landed exactly", walk_ok,
@@ -895,7 +942,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 std::to_string(midi.send_errors()) + " errors");
     }
 
-    // --- P13: v3.4 pro controls. Emitted AFTER the P12 unique-pair totals. ---
+    // --- P13: cue-play, library, override, then bumper scratch. After P12. ---
     {
         walk_to(xboxdj::D1_CUE);
         const auto stayed = mapper.focused();
@@ -913,35 +960,6 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             mapper.last_event());
         g = xboxdj::GamepadInput{};
         run(g, 1);
-
-        g.l3 = true;
-        mark = all.size();
-        run(g, 8);
-        add("P13 L3 below 180ms", "no scratch yet",
-            mapper.scratch_deck() == 0 &&
-                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 56) == 0,
-            "scratch=" + std::to_string(mapper.scratch_deck()));
-        mark = all.size();
-        run(g, 1);
-        w = window(mark);
-        add("P13 L3 scratch arm", "NoteOn 56 ch0 at 180ms, focus frozen",
-            count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 56) == 1 &&
-                mapper.scratch_deck() == 1 && mapper.focused() == stayed &&
-                mapper.last_event() == "SCRATCH D1",
-            mapper.last_event());
-        g.leftx = 1.0f;
-        mark = all.size();
-        run(g, 1);
-        add("P13 scratch tick", "CC ch0 11 = 80",
-            has_note(window(mark), xboxdj::MidiEvent::Type::ControlChange, 0, 11, 80),
-            "cc11");
-        g = xboxdj::GamepadInput{};
-        mark = all.size();
-        run(g, 1);
-        add("P13 scratch release", "NoteOff 56, no zone jump",
-            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOff, 0, 56) == 1 &&
-                mapper.scratch_deck() == 0 && mapper.focused() == stayed,
-            "focus=" + std::string(label_of(mapper.focused())));
 
         g.start = true;
         run(g, 1);
@@ -991,6 +1009,59 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         run(g, 1);
         add("P13 override suppresses mirror", "focus stays after RB release",
             mapper.focused() == stayed && mapper.override_deck() == 0,
+            std::string(label_of(mapper.focused())));
+
+        // RB + circular stick. CCW (decreasing atan2) is forward, CW is rewind.
+        const double kR = 0.8;
+        const double kStep = 0.3;
+        g.rb = true;
+        g.rightx = static_cast<float>(kR);
+        g.righty = 0.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 RB scratch engage", "NoteOn 56 ch1, focus stays",
+            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 56) == 1 &&
+                mapper.scratch_deck() == 2 && mapper.focused() == stayed &&
+                mapper.last_event() == "SCRATCH D2",
+            mapper.last_event());
+        double theta = -kStep;
+        g.rightx = static_cast<float>(kR * std::cos(theta));
+        g.righty = static_cast<float>(kR * std::sin(theta));
+        mark = all.size();
+        run(g, 1);
+        int cc_fwd = -1;
+        for (const auto& e : window(mark))
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 &&
+                e.data1 == 11)
+                cc_fwd = e.data2;
+        add("P13 RB CCW scratch forward", "CC ch1 11 > 64",
+            cc_fwd > 64 && mapper.focused() == stayed,
+            "cc11=" + std::to_string(cc_fwd));
+        theta += kStep;
+        g.rightx = static_cast<float>(kR * std::cos(theta));
+        g.righty = static_cast<float>(kR * std::sin(theta));
+        mark = all.size();
+        run(g, 1);
+        int cc_rew = 127;
+        for (const auto& e : window(mark))
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 &&
+                e.data1 == 11)
+                cc_rew = e.data2;
+        add("P13 RB CW scratch rewind", "CC ch1 11 < 64",
+            cc_rew < 64 && mapper.focused() == stayed,
+            "cc11=" + std::to_string(cc_rew));
+        g = xboxdj::GamepadInput{};
+        mark = all.size();
+        run(g, 1);
+        add("P13 scratch release", "NoteOff 56, mirror suppressed",
+            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOff, 1, 56) == 1 &&
+                mapper.scratch_deck() == 0 && mapper.focused() == stayed &&
+                mapper.override_deck() == 0,
+            "focus=" + std::string(label_of(mapper.focused())));
+        g.l3 = true;
+        run(g, 1);
+        add("P13 L3 rising edge", "jump to Hc1 D1",
+            mapper.focused() == xboxdj::D1_HC1 && mapper.scratch_deck() == 0,
             std::string(label_of(mapper.focused())));
     }
 

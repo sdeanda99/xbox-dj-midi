@@ -1,6 +1,6 @@
-/* Xbox DJ MIDI — Spatial Console v3.4 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.5 controller script for Mixxx 2.5.
  *
- * 37-node Mixxx LateNight spatial graph, translated by xbox-dj-midi
+ * 45-node Mixxx LateNight spatial graph (hotcues 1–8), translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
  *
  * MIDI layout:
@@ -8,7 +8,7 @@
  *   Deck 2            = ch 2: NoteOn 0x91 / NoteOff 0x81 / CC 0xB1
  *   Master / Library  = ch 3: NoteOn 0x92 / CC 0xB2
  *
- * NoteOff fix: cue + hotcue1..4 are holdable momentaries. The XML maps BOTH
+ * NoteOff fix: cue + hotcue1..8 are holdable momentaries. The XML maps BOTH
  * NoteOn (0x9n) and NoteOff (0x8n) to the same <key>; isPress() below turns
  * a press into 1 and a release into 0, so hotcues/cue can never stick on.
  *
@@ -18,6 +18,8 @@
  * v3.3: notes 0x33..0x36 = hotcue 1..4 clear (R3 on a focused hotcue node).
  * v3.4: note 0x37 = cue-play latch (play = 1); note 0x38 = scratch touch;
  *       CC 0x0B = scratch tick; ch3 notes 0x2E/0x2F = library focus prev/next.
+ * v3.5: notes 0x39..0x3C = hotcue 5..8; notes 0x3D..0x40 = hotcue 5..8 clear.
+ *       99 controls, 44 handlers. Bumper-hold stick spin is the scratch touch.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -66,6 +68,22 @@ XboxDJ.hotcue4 = function (channel, control, value, status, group) {
     engine.setValue(group, "hotcue_4_activate", isPress(status, value) ? 1 : 0);
 };
 
+XboxDJ.hotcue5 = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_5_activate", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue6 = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_6_activate", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue7 = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_7_activate", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue8 = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_8_activate", isPress(status, value) ? 1 : 0);
+};
+
 // R3 on a focused hotcue node: clear hotcue N (v3.3). Press fires the clear
 // pulse (1); the paired NoteOff sends 0, which Mixxx ignores.
 XboxDJ.hotcue1Clear = function (channel, control, value, status, group) {
@@ -82,6 +100,22 @@ XboxDJ.hotcue3Clear = function (channel, control, value, status, group) {
 
 XboxDJ.hotcue4Clear = function (channel, control, value, status, group) {
     engine.setValue(group, "hotcue_4_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue5Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_5_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue6Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_6_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue7Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_7_clear", isPress(status, value) ? 1 : 0);
+};
+
+XboxDJ.hotcue8Clear = function (channel, control, value, status, group) {
+    engine.setValue(group, "hotcue_8_clear", isPress(status, value) ? 1 : 0);
 };
 
 XboxDJ.pfl = function (channel, control, value, status, group) {

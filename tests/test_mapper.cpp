@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3.4 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.5 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -402,12 +402,11 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.l3 = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_PLAY && m.scratch_deck() == 0,
-          "L3 press does not jump until release");
+    check(m.focused() == xboxdj::D1_HC1 && m.scratch_deck() == 0 && !m.library_mode(),
+          "L3 rising edge -> Hotcue 1 D1");
     g.l3 = false;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_HC1 && !m.library_mode(),
-          "L3 quick tap release -> Hotcue 1 D1");
+    check(m.focused() == xboxdj::D1_HC1, "L3 release does not jump again");
     g = GamepadInput{};
     g.back = true;
     run_col(m, g, 1);
@@ -440,11 +439,11 @@ static void test_zone_jumps() {
     g = GamepadInput{};
     g.l3 = true;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_PLAY && m.scratch_deck() == 0,
-          "L3 press does not jump until release (deck 2)");
+    check(m.focused() == xboxdj::D2_HC1 && m.scratch_deck() == 0,
+          "L3 rising edge -> Hotcue 1 D2");
     g.l3 = false;
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D2_HC1, "L3 quick tap release -> Hotcue 1 D2");
+    check(m.focused() == xboxdj::D2_HC1, "L3 release does not jump again (deck 2)");
     g = GamepadInput{};
     g.back = true;
     run_col(m, g, 1);
@@ -479,7 +478,7 @@ static void test_zone_jumps() {
 
 // v3.2: Start/Rew transport node (note 50) wiring, activation, and mirrors.
 static void test_start_nodes() {
-    check(xboxdj::kNodeCount == 37, "kNodeCount == 37");
+    check(xboxdj::kNodeCount == 45, "kNodeCount == 45");
     Mapper m;
     // Deck 1 wiring: CUE right -> START; START up -> CUE; START right -> HC1;
     // HC1 left -> START.
@@ -582,41 +581,48 @@ static void test_lb_rb_mirror() {
     check(m.focused() == xboxdj::D1_CUE, "LB release jump D2_CUE -> D1_CUE");
 }
 
-// v3.3: LB+RB chord + R3 = ultimate active-deck reset (all 7 knobs incl.
-// Volume); the chord latches so bumper releases never mirror-jump.
+// v3.5: LB+RB chord + R3 resets EQ/filter/rate/volume and leaves Gain (CC 1).
+// The chord latches so bumper releases never mirror-jump.
 static void test_bumper_chord_reset() {
     Mapper m;
     ensure_deck(m, 1);
-    // Move deck 1 knobs off their defaults.
-    check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
+    // Move Gain off 64 first. The chord must not touch it or emit CC 1.
+    check(walk_to(m, xboxdj::D1_GAIN), "walk to Gain D1");
     GamepadInput g;
+    g.righty = -1.0f;
+    run_col(m, g, 10);
+    const int gain1 = m.knob_value(0, 1);
+    check(gain1 != 64, "Gain D1 moved off 64 before chord reset");
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
+    g = GamepadInput{};
     g.righty = -1.0f;
     run_col(m, g, 10); // EQ high up
     walk_to(m, xboxdj::D1_VOL);
     g = GamepadInput{};
     g.righty = 1.0f;
     run_col(m, g, 10); // vol down
-    check(m.knob_value(0, 2) != 64 && m.knob_value(0, 7) != 100,
-          "deck 1 knobs moved off defaults");
+    check(m.knob_value(0, 2) != 64 && m.knob_value(0, 7) != 100 &&
+              m.knob_value(0, 1) == gain1,
+          "deck 1 knobs moved off defaults, Gain unchanged by the walk");
     // LB+RB chord: held bumpers alone never mirror-jump.
     g = GamepadInput{}; // stick centered: the reset must not be re-twisted
     g.lb = true;
     g.rb = true;
     run_col(m, g, 1);
     check(m.focused() == xboxdj::D1_VOL, "LB+RB chord held: no mirror jump on press");
-    // +R3 rising edge: reset all 7 deck-1 knobs, force-emit, event RESET D1.
+    // +R3 rising edge: reset the 6 deck knobs, leave Gain, force-emit, RESET D1.
     g.r3 = true;
     auto evs = run_col(m, g, 2); // frame 1: chord reset; frame 2: held, silent
     check(m.knob_value(0, 2) == 64 && m.knob_value(0, 3) == 64 &&
               m.knob_value(0, 4) == 64 && m.knob_value(0, 5) == 64 &&
-              m.knob_value(0, 1) == 64 && m.knob_value(0, 10) == 64 &&
-              m.knob_value(0, 7) == 100,
-          "LB+RB+R3 resets all 7 deck 1 knobs (Vol = 100)");
-    check(cc_values(evs, 0, 1).size() == 1 && cc_values(evs, 0, 2).size() == 1 &&
+              m.knob_value(0, 10) == 64 && m.knob_value(0, 7) == 100 &&
+              m.knob_value(0, 1) == gain1,
+          "LB+RB+R3 resets 6 deck 1 knobs (Vol = 100) and leaves Gain");
+    check(cc_values(evs, 0, 1).empty() && cc_values(evs, 0, 2).size() == 1 &&
               cc_values(evs, 0, 3).size() == 1 && cc_values(evs, 0, 4).size() == 1 &&
               cc_values(evs, 0, 5).size() == 1 && cc_values(evs, 0, 10).size() == 1 &&
               cc_values(evs, 0, 7).size() == 1,
-          "chord reset force-emits each of the 7 CCs exactly once");
+          "chord reset force-emits the 6 CCs and does not emit Gain");
     check(!cc_values(evs, 0, 2).empty() && cc_values(evs, 0, 2).front() == 64 &&
               cc_values(evs, 0, 7).front() == 100,
           "chord reset CC values: knobs 64, Vol 100");
@@ -640,13 +646,20 @@ static void test_bumper_chord_reset() {
     g = GamepadInput{};
     run_col(m, g, 1);
     check(m.focused() == xboxdj::D1_CUE, "mirror taps work again after chord release");
-    // Deck 2: chord resets ch1 knobs; single-node R3 is skipped that frame.
+    // Deck 2: chord resets ch1 knobs and leaves Gain; single-node R3 is skipped.
     ensure_deck(m, 2);
+    check(walk_to(m, xboxdj::D2_GAIN), "walk to Gain D2");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 10);
+    const int gain2 = m.knob_value(1, 1);
+    check(gain2 != 64, "Gain D2 moved off 64 before chord reset");
     check(walk_to(m, xboxdj::D2_EQ_HIGH), "walk to HiEq D2");
     g = GamepadInput{};
     g.righty = -1.0f;
     run_col(m, g, 10);
-    check(m.knob_value(1, 2) != 64, "deck 2 knob moved off default");
+    check(m.knob_value(1, 2) != 64 && m.knob_value(1, 1) == gain2,
+          "deck 2 knob moved off default");
     g = GamepadInput{}; // stick centered: the reset must not be re-twisted
     g.lb = true;
     g.rb = true;
@@ -654,22 +667,25 @@ static void test_bumper_chord_reset() {
     g.r3 = true;
     evs = run_col(m, g, 2);
     check(m.knob_value(1, 2) == 64 && m.knob_value(1, 7) == 100 &&
-              m.knob_value(1, 10) == 64,
-          "LB+RB+R3 resets deck 2 knobs");
+              m.knob_value(1, 10) == 64 && m.knob_value(1, 1) == gain2,
+          "LB+RB+R3 resets deck 2 knobs and leaves Gain");
+    check(cc_values(evs, 1, 1).empty(), "deck 2 chord reset does not emit Gain");
     check(m.last_event() == "RESET D2", "RESET D2 event recorded");
     // Focused D2_EQ_HIGH would double-emit CC 2 if single-node R3 also fired.
     check(cc_values(evs, 1, 2).size() == 1, "chord frame skips single-node R3 emit");
-    // Latch cleared: plain R3 resets the focused knob again.
+    // Latch cleared: plain R3 resets the focused knob on the rising edge.
     g = GamepadInput{};
     run_col(m, g, 1);
     g.r3 = true;
-    run_col(m, g, 1); // under 180 ms: arm only, reset waits for release
-    g.r3 = false;
     evs = run_col(m, g, 1);
     check(cc_values(evs, 1, 2).size() == 1, "plain R3 still resets after chord");
+    g.r3 = false;
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 2).empty(), "R3 release does not emit a second reset");
 }
 
-// v3.3: R3 on a focused hotcue node clears it (notes 51..54, deck channel).
+// v3.5: R3 rising edge on a focused hotcue clears it.
+// HC1–4 use notes 51..54. HC5–8 are not contiguous and use notes 61..64.
 static void test_r3_hotcue_clear() {
     Mapper m;
     struct HcCase { NodeId node; int ch; int note; const char* event; };
@@ -678,28 +694,36 @@ static void test_r3_hotcue_clear() {
         {xboxdj::D1_HC2, 0, 52, "CLR HC2"},
         {xboxdj::D1_HC3, 0, 53, "CLR HC3"},
         {xboxdj::D1_HC4, 0, 54, "CLR HC4"},
+        {xboxdj::D1_HC5, 0, 61, "CLR HC5"},
+        {xboxdj::D1_HC6, 0, 62, "CLR HC6"},
+        {xboxdj::D1_HC7, 0, 63, "CLR HC7"},
+        {xboxdj::D1_HC8, 0, 64, "CLR HC8"},
         {xboxdj::D2_HC1, 1, 51, "CLR HC1"},
         {xboxdj::D2_HC4, 1, 54, "CLR HC4"},
+        {xboxdj::D2_HC5, 1, 61, "CLR HC5"},
+        {xboxdj::D2_HC6, 1, 62, "CLR HC6"},
+        {xboxdj::D2_HC7, 1, 63, "CLR HC7"},
+        {xboxdj::D2_HC8, 1, 64, "CLR HC8"},
     };
     for (const auto& c : cases) {
         check(walk_to(m, c.node), "walk to hotcue node");
         GamepadInput g;
         g.r3 = true;
-        run_col(m, g, 2); // held under 180 ms: no clear yet
-        g.r3 = false;
-        auto evs = run_col(m, g, 1); // quick tap fires on release
+        auto evs = run_col(m, g, 1); // rising edge fires the clear
         check(count_note(evs, MidiEvent::Type::NoteOn, c.ch, c.note) == 1 &&
                   has_note(evs, MidiEvent::Type::NoteOff, c.ch, c.note, 0),
                   "R3 on hotcue -> single clear pulse On+Off");
         check(m.last_event() == c.event, "hotcue clear event recorded");
+        g.r3 = false;
+        evs = run_col(m, g, 1);
+        check(count_note(evs, MidiEvent::Type::NoteOn, c.ch, c.note) == 0,
+              "R3 release does not clear again");
     }
     // R3 on a non-hotcue BTN (Cue) stays silent; chord+R3 on a hotcue does
     // NOT clear (the chord reset takes over).
     walk_to(m, xboxdj::D1_CUE);
     GamepadInput g;
     g.r3 = true;
-    run_col(m, g, 2);
-    g.r3 = false;
     auto evs = run_col(m, g, 1);
     check(evs.empty(), "R3 on Cue (non-hotcue BTN) silent");
     walk_to(m, xboxdj::D2_HC2);
@@ -772,12 +796,13 @@ static void test_r3_reset() {
     check(m.knob_value(0, 7) < 100, "Vol D1 lowered below 100");
     g = GamepadInput{};
     g.r3 = true;
-    run_col(m, g, 3); // held under 180 ms: reset waits for release
-    g.r3 = false;
-    auto evs = run_col(m, g, 1);
+    auto evs = run_col(m, g, 1); // rising edge force-emits
     check(m.knob_value(0, 7) == 100, "R3 resets Vol D1 to 100");
     check(cc_values(evs, 0, 7).size() == 1 && evs[0].data2 == 100,
           "R3 force-emits exactly one CC 100");
+    g.r3 = false;
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 0, 7).empty(), "R3 release does not emit again");
     // R3 on the crossfader (def 64).
     walk_to(m, xboxdj::CROSSFADER);
     g = GamepadInput{};
@@ -786,17 +811,34 @@ static void test_r3_reset() {
     check(m.knob_value(2, 8) != 64, "crossfader moved off default");
     g = GamepadInput{};
     g.r3 = true;
-    run_col(m, g, 1);
-    g.r3 = false;
     evs = run_col(m, g, 1);
     check(m.knob_value(2, 8) == 64 && has_note(evs, MidiEvent::Type::ControlChange, 2, 8, 64),
           "R3 resets Crossfader to 64 with forced CC");
+    // A focused Gain node still resets on its own. The chord is what skips it.
+    walk_to(m, xboxdj::D1_GAIN);
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 8);
+    check(m.knob_value(0, 1) != 64, "Gain D1 moved before single-node R3");
+    g = GamepadInput{};
+    g.r3 = true;
+    evs = run_col(m, g, 1);
+    check(m.knob_value(0, 1) == 64 && has_note(evs, MidiEvent::Type::ControlChange, 0, 1, 64),
+          "R3 on Gain D1 still resets CC 1");
+    walk_to(m, xboxdj::D2_GAIN);
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 8);
+    check(m.knob_value(1, 1) != 64, "Gain D2 moved before single-node R3");
+    g = GamepadInput{};
+    g.r3 = true;
+    evs = run_col(m, g, 1);
+    check(m.knob_value(1, 1) == 64 && has_note(evs, MidiEvent::Type::ControlChange, 1, 1, 64),
+          "R3 on Gain D2 still resets CC 1");
     // R3 on a [BTN] node is a no-op.
     walk_to(m, xboxdj::D1_CUE);
     g = GamepadInput{};
     g.r3 = true;
-    run_col(m, g, 2);
-    g.r3 = false;
     evs = run_col(m, g, 1);
     check(evs.empty(), "R3 on [BTN] emits nothing");
 }
@@ -1039,87 +1081,136 @@ static void test_v34() {
           "override X+LStick loop-doubles deck 1, cursor frozen");
     g.x = false;
     g.lefty = 0.0f;
-    g.righty = 1.0f;
+    g.righty = 0.40f; // inside the 0.45 engage radius, and the gate still freezes knobs
     evs = run_col(m, g, 4);
-    check(m.knob_value(0, 7) < vol0 && m.focused() == xboxdj::D1_VOL,
-          "right stick still turns the focused knob during override");
+    check(m.knob_value(0, 7) == vol0 && m.scratch_deck() == 0 &&
+              m.focused() == xboxdj::D1_VOL &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 0,
+          "bumper hold freezes the knob; radius 0.40 does not scratch");
     g = GamepadInput{};
     run_col(m, g, 1);
 
-    // L3 scratch: time arm, stick tick, release is NoteOff (no zone jump).
+    // Bumper + circular stick. SDL +y is down, so CCW decreases atan2 and
+    // is forward (CC 11 > 64). One 0.3 rad step is trunc(0.3*128/(2*pi)) = 6.
     const NodeId before = m.focused();
-    g.l3 = true;
-    evs = run_col(m, g, 8); // 160 ms
-    check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 0 &&
+    const double kR = 0.8;
+    const double kStep = 0.3;
+    auto place = [&](GamepadInput& stick, int which, double theta, double radius) {
+        const float x = static_cast<float>(radius * std::cos(theta));
+        const float y = static_cast<float>(radius * std::sin(theta));
+        if (which == 1) {
+            stick.leftx = x;
+            stick.lefty = y;
+        } else {
+            stick.rightx = x;
+            stick.righty = y;
+        }
+    };
+    g = GamepadInput{};
+    g.rb = true;
+    place(g, 2, 0.0, kR);
+    evs = run_col(m, g, 1);
+    check(m.scratch_deck() == 2 && count_note(evs, MidiEvent::Type::NoteOn, 1, 56) == 1 &&
+              cc_values(evs, 1, 11).empty() && m.last_event() == "SCRATCH D2" &&
               m.focused() == before,
-          "L3 under 180 ms centered does not scratch or jump");
-    evs = run_col(m, g, 1); // 180 ms
+          "RB + rim engages scratch D2 with no tick");
+    double theta = -kStep;
+    place(g, 2, theta, kR);
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 11).size() == 1 && cc_values(evs, 1, 11).front() == 70,
+          "RB+CCW emits CC 11 = 70 (forward)");
+    theta -= kStep;
+    place(g, 2, theta, kR);
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 11).size() == 1 && cc_values(evs, 1, 11).front() == 70,
+          "constant-speed next frame emits CC 70 again");
+    theta += kStep;
+    place(g, 2, theta, kR);
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 11).size() == 1 && cc_values(evs, 1, 11).front() < 64,
+          "CW step emits CC 11 < 64 (rewind)");
+    // Center drops the angle. The opposite rim reseeds without a spring-back.
+    g.rightx = 0.0f;
+    g.righty = 0.0f;
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 11).empty() && m.scratch_deck() == 2,
+          "center hysteresis emits no reverse CC");
+    place(g, 2, theta + 3.14159265358979323846, kR);
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 11).empty() && m.scratch_deck() == 2,
+          "opposite rim reseeds the angle with no discontinuity");
+    place(g, 2, theta + 3.14159265358979323846 - kStep, kR);
+    evs = run_col(m, g, 1);
+    check(cc_values(evs, 1, 11).size() == 1 && cc_values(evs, 1, 11).front() == 70,
+          "small step after reseed emits only that delta");
+    // X loop size ends scratch and wins the frame.
+    g.x = true;
+    g.lefty = -1.0f;
+    evs = run_col(m, g, 1);
+    check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOff, 1, 56) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 48) == 1 &&
+              cc_values(evs, 1, 11).empty() && m.focused() == before,
+          "X loop size ends scratch, then loop-doubles, with no scratch CC");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.focused() == before, "used bumper release does not mirror after scratch");
+
+    // LB + left stick scratches deck 1. A pure bumper tap still mirrors.
+    g.lb = true;
+    place(g, 1, 0.0, kR);
+    evs = run_col(m, g, 1);
     check(m.scratch_deck() == 1 && count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 1 &&
               m.last_event() == "SCRATCH D1" && m.focused() == before,
-          "L3 at 180 ms enters scratch D1");
-    g.leftx = 1.0f;
+          "LB + left stick engages scratch D1");
+    place(g, 1, -kStep, kR);
     evs = run_col(m, g, 1);
-    check(has_note(evs, MidiEvent::Type::ControlChange, 0, 11, 80) && m.focused() == before,
-          "L3 scratch tick is CC 11 centered at 64");
-    g.l3 = false;
-    g.leftx = 0.0f;
+    check(cc_values(evs, 0, 11).size() == 1 && cc_values(evs, 0, 11).front() > 64,
+          "LB+CCW left stick is forward on deck 1");
+    g = GamepadInput{};
     evs = run_col(m, g, 1);
     check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOff, 0, 56) == 1 &&
               m.focused() == before,
-          "scratch release is NoteOff, not a zone jump");
-
-    // Immediate scratch on deflection, and a quick centered tap still jumps.
-    g.l3 = true;
-    g.leftx = 1.0f;
-    evs = run_col(m, g, 1);
-    check(m.scratch_deck() == 1 && count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 1 &&
-              has_note(evs, MidiEvent::Type::ControlChange, 0, 11, 80),
-          "L3 deflection enters scratch on the first frame");
+          "LB release ends scratch and does not mirror");
+    g.rb = true;
+    run_col(m, g, 1);
     g = GamepadInput{};
     run_col(m, g, 1);
-    check(m.scratch_deck() == 0, "deflect scratch released");
-    g.l3 = true;
+    check(m.focused() == xboxdj::D2_VOL && m.scratch_deck() == 0,
+          "pure RB tap still mirrors");
+    g.lb = true;
     run_col(m, g, 1);
-    g.l3 = false;
+    g = GamepadInput{};
     run_col(m, g, 1);
-    check(m.focused() == xboxdj::D1_HC1 && m.scratch_deck() == 0,
-          "quick centered L3 tap jumps to Hotcue 1");
+    check(m.focused() == before, "pure LB tap mirrors back");
 
-    // R3 scratch vs quick reset, and LB+RB+R3 never scratches.
-    check(walk_to(m, xboxdj::D1_EQ_HIGH), "v34 walk to HiEq D1");
+    // LB+RB+R3 never scratches, and a centered L3 is only the HC1 jump.
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "v35 walk to HiEq D1");
     g = GamepadInput{};
     g.righty = -1.0f;
     run_col(m, g, 6);
     const int eq = m.knob_value(0, 2);
-    check(eq != 64, "eq moved before scratch");
+    check(eq != 64, "eq moved before chord");
     g = GamepadInput{};
-    g.r3 = true;
-    g.rightx = 1.0f;
-    evs = run_col(m, g, 1);
-    check(m.scratch_deck() == 2 && count_note(evs, MidiEvent::Type::NoteOn, 1, 56) == 1 &&
-              has_note(evs, MidiEvent::Type::ControlChange, 1, 11, 80) &&
-              m.last_event() == "SCRATCH D2" && m.knob_value(0, 2) == eq &&
-              m.focused() == xboxdj::D1_EQ_HIGH,
-          "R3 deflection scratches deck 2 and freezes the knob");
-    g = GamepadInput{};
-    evs = run_col(m, g, 1);
-    check(m.scratch_deck() == 0 && count_note(evs, MidiEvent::Type::NoteOff, 1, 56) == 1 &&
-              m.knob_value(0, 2) == eq,
-          "R3 scratch release does not reset the knob");
     g.lb = true;
     g.rb = true;
-    run_col(m, g, 1);
-    g.r3 = true;
     g.rightx = 1.0f;
-    evs = run_col(m, g, 2);
+    run_col(m, g, 1);
+    check(m.scratch_deck() == 0, "both bumpers do not scratch");
+    g.r3 = true;
+    evs = run_col(m, g, 1);
     check(m.last_event() == "RESET D1" && m.scratch_deck() == 0 &&
               count_note(evs, MidiEvent::Type::NoteOn, 1, 56) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 56) == 0 &&
               m.knob_value(0, 2) == 64 && m.focused() == xboxdj::D1_EQ_HIGH,
           "LB+RB+R3 resets immediately and never scratches");
     g = GamepadInput{};
     evs = run_col(m, g, 1);
     check(cc_values(evs, 0, 2).empty() && m.focused() == xboxdj::D1_EQ_HIGH,
           "chord release is not a second reset");
+    g.l3 = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D1_HC1 && m.scratch_deck() == 0,
+          "centered L3 rising edge jumps to Hotcue 1");
 
     // Library mode.
     check(walk_to(m, xboxdj::D2_FILTER), "v34 walk to Filter D2");
@@ -1200,11 +1291,68 @@ static void test_v34() {
     g = GamepadInput{};
     run_col(m, g, 1);
     check(walk_to(m, xboxdj::CROSSFADER), "graph walk still reaches Crossfader after library");
-    check(xboxdj::kNodeCount == 37, "v3.4 keeps 37 nodes");
+
+    // Hotcues 5–8 sit under 1–4. Play's right edge enters the row; A holds the note.
+    check(walk_to(m, xboxdj::D1_PLAY), "v35 walk to Play D1");
+    g = GamepadInput{};
+    g.leftx = 1.0f;
+    feed(m, g, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_HC5, "D1_PLAY right -> Hc5 D1");
+    g.leftx = -1.0f;
+    feed(m, g, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_PLAY, "D1_HC5 left -> Play D1");
+    const NodeId hc_down[][2] = {
+        {xboxdj::D1_HC1, xboxdj::D1_HC5}, {xboxdj::D1_HC2, xboxdj::D1_HC6},
+        {xboxdj::D1_HC3, xboxdj::D1_HC7}, {xboxdj::D1_HC4, xboxdj::D1_HC8},
+        {xboxdj::D2_HC1, xboxdj::D2_HC5}, {xboxdj::D2_HC2, xboxdj::D2_HC6},
+        {xboxdj::D2_HC3, xboxdj::D2_HC7}, {xboxdj::D2_HC4, xboxdj::D2_HC8},
+    };
+    bool down_ok = true;
+    for (const auto& pair : hc_down) {
+        if (!walk_to(m, pair[0])) down_ok = false;
+        GamepadInput down;
+        down.lefty = 1.0f;
+        feed(m, down, 1);
+        feed(m, GamepadInput{}, 1);
+        if (m.focused() != pair[1]) down_ok = false;
+    }
+    check(down_ok, "HC1-4 down -> HC5-8 on both decks");
+    check(walk_to(m, xboxdj::D1_HC5), "v35 walk to Hc5 D1");
+    g = GamepadInput{};
+    g.lefty = -1.0f;
+    feed(m, g, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_HC1, "D1_HC5 up -> Hc1 D1");
+    check(walk_to(m, xboxdj::D1_HC8), "v35 walk to Hc8 D1");
+    g.lefty = 0.0f;
+    g.leftx = 1.0f;
+    feed(m, g, 1);
+    feed(m, GamepadInput{}, 1);
+    check(m.focused() == xboxdj::D1_RATE, "D1_HC8 right -> Rate D1");
+    const NodeId hc_hold[] = {xboxdj::D1_HC5, xboxdj::D1_HC6, xboxdj::D1_HC7, xboxdj::D1_HC8,
+                              xboxdj::D2_HC5, xboxdj::D2_HC6, xboxdj::D2_HC7, xboxdj::D2_HC8};
+    bool hold_ok = true;
+    for (int i = 0; i < 8; ++i) {
+        if (!walk_to(m, hc_hold[i])) hold_ok = false;
+        const int ch = i < 4 ? 0 : 1;
+        const int note = 57 + (i % 4);
+        GamepadInput a;
+        a.a = true;
+        auto on = run_col(m, a, 1);
+        a.a = false;
+        auto off = run_col(m, a, 1);
+        if (count_note(on, MidiEvent::Type::NoteOn, ch, note) != 1 ||
+            count_note(off, MidiEvent::Type::NoteOff, ch, note) != 1)
+            hold_ok = false;
+    }
+    check(hold_ok, "A hold/release on HC5-8 emits notes 57-60");
+    check(xboxdj::kNodeCount == 45, "v3.5 has 45 nodes");
 }
 
 int main() {
-    std::printf("Spatial Console v3.4 mapper tests\n");
+    std::printf("Spatial Console v3.5 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();

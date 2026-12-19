@@ -1,15 +1,15 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.4: 37-node explicit spatial graph (Mixxx LateNight layout)
-// plus single-player pro controls.
+// Spatial Console v3.5: 45-node explicit spatial graph (Mixxx LateNight layout,
+// hotcues 1–8) plus single-player pro controls.
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner; A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
 // Y = Sync + jump cursor to the active deck's Sync node;
-// D-Pad Left/Right, L3 (quick tap), Back = instant zone jumps;
+// D-Pad Left/Right, L3, Back = instant zone jumps;
 // Start toggles Library Mode; LB/RB pure tap = polar-mirror jumps;
-// LB or RB held = off-deck override; LB+RB+R3 = ultimate active-deck reset;
-// L3/R3 hold or deflect = turntable scratch; A-on-Cue + M2/B = cue-play latch;
-// LT/RT always-on crossfader.
+// LB or RB held = off-deck override and vinyl scratch (spin a stick);
+// LB+RB+R3 = ultimate active-deck reset (Gain preserved);
+// A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
 #include <array>
@@ -42,7 +42,8 @@ float leftx = 0.0f, lefty = 0.0f, rightx = 0.0f, righty = 0.0f;
 float lt = 0.0f, rt = 0.0f;
 };
 
-// The 37 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
+// The 45 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
+// Hotcues 5–8 are appended (they are not contiguous with HC1–4).
 enum NodeId : int {
 D1_CUE = 0, D1_PLAY, D1_HC1, D1_HC2, D1_HC3, D1_HC4, D1_SYNC, D1_RATE,
 D1_EQ_HIGH, D1_EQ_MID, D1_EQ_LOW, D1_FILTER, D1_GAIN, D1_PFL, D1_VOL,
@@ -51,9 +52,11 @@ D2_PFL, D2_GAIN, D2_VOL, D2_EQ_HIGH, D2_EQ_MID, D2_EQ_LOW, D2_FILTER,
 MASTER_MAIN, MASTER_BAL, MASTER_HEAD, MASTER_HMIX,
 D2_CUE, D2_PLAY, D2_HC1, D2_HC2, D2_HC3, D2_HC4, D2_SYNC, D2_RATE,
 D1_START, D2_START,
+D1_HC5, D1_HC6, D1_HC7, D1_HC8,
+D2_HC5, D2_HC6, D2_HC7, D2_HC8,
 NODE_COUNT
 };
-constexpr int kNodeCount = NODE_COUNT; // 37
+constexpr int kNodeCount = NODE_COUNT; // 45
 constexpr NodeId kNodeNone = static_cast<NodeId>(-1);
 
 struct Node {
@@ -70,7 +73,7 @@ NodeId mirror = kNodeNone; // LB/RB polar-opposite jump target
 const char* label;
 };
 
-// The exact 37-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
+// The exact 45-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
 extern const Node kNodes[kNodeCount];
 
 struct MapperConfig {
@@ -100,8 +103,8 @@ NodeId focused() const { return focused_; }
 const Node& focused_node() const { return kNodes[focused_]; }
 int active_deck() const { return active_deck_; } // 1 or 2
 bool library_mode() const { return library_mode_; }
-// Scratch bitmask: bit 0 = L3 / deck 1, bit 1 = R3 / deck 2.
-int scratch_deck() const { return (l3_scratch_ ? 1 : 0) | (r3_scratch_ ? 2 : 0); }
+// 0 = not scratching, 1 = Deck 1 (LB), 2 = Deck 2 (RB).
+int scratch_deck() const { return scratch_deck_; }
 // 1 = LB held alone, 2 = RB held alone, 0 = neither or both.
 int override_deck() const {
 return lb_held_ && !rb_held_ ? 1 : rb_held_ && !lb_held_ ? 2 : 0;
@@ -151,10 +154,8 @@ void move_nav(int axis, int sign);
 void reset_nav();
 void pulse_note(std::vector<MidiEvent>& out, int ch, int note);
 void mark_override_used(int ovr);
-int scratch_offset(double axis) const;
-void emit_scratch_cc(std::vector<MidiEvent>& out, int ch, double axis);
-void end_l3_scratch(std::vector<MidiEvent>& out);
-void end_r3_scratch(std::vector<MidiEvent>& out);
+void end_scratch(std::vector<MidiEvent>& out);
+void apply_circular_scratch(const GamepadInput& in, int ovr, std::vector<MidiEvent>& out);
 void ultimate_reset(std::vector<MidiEvent>& out);
 void quick_r3(std::vector<MidiEvent>& out);
 void enter_library(std::vector<MidiEvent>& out);
@@ -195,14 +196,17 @@ bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
 bool lb_used_ = false, rb_used_ = false;
 
-// Library mode (Start). Scratch latches (L3 = deck 1, R3 = deck 2).
+// Library mode (Start).
 bool library_mode_ = false;
-bool l3_scratch_ = false, r3_scratch_ = false;
-bool r3_chord_ = false; // this R3 hold is the ultimate reset; never scratch
 bool b_swallowed_ = false; // B rising edge consumed (cue-play or library exit)
 bool y_swallowed_ = false; // Y gated off (library) until release
-int l3_held_ms_ = 0, r3_held_ms_ = 0;
-int scratch_cc_sent_[2] = {64, 64}; // last scratch CC 11 per deck channel
+// Vinyl scratch while exactly one bumper is held. scratch_deck_ is 0/1/2.
+// scratch_stick_ is 0 none, 1 left stick, 2 right stick.
+int scratch_deck_ = 0;
+int scratch_stick_ = 0;
+bool scratch_angle_valid_ = false;
+double scratch_last_angle_ = 0.0;
+double scratch_accum_ = 0.0;
 
 // Hotcue holds under bumper override (notes 39..42). NoteOff uses the
 // channel captured at the press, even if the override ends mid-hold.
