@@ -1,11 +1,12 @@
 // Closed-loop validation: Xbox DJ MIDI XML mapping + JS handlers vs captured
 // live ALSA MIDI events (from `aseqdump -p "Xbox DJ MIDI:Xbox DJ MIDI"`).
 //
-// Spatial Console v3.5: 99 bindings (cue + hotcue1..8 dual-bound to NoteOn AND
+// Spatial Console v3.6: 104 bindings (cue + hotcue1..8 dual-bound to NoteOn AND
 // NoteOff; loop double/halve 0x30/0x31; Start/Rew 0x32; hotcue clear
 // 0x33..0x36 and 0x3D..0x40; cue-play latch 0x37; scratch touch 0x38
 // NoteOn+NoteOff; scratch tick CC 0x0B; hotcue 5..8 notes 0x39..0x3C;
-// library focus prev/next 0x2E/0x2F) across ch1/ch2/ch3.
+// library focus prev/next 0x2E/0x2F; library focus tracks/sidebar, enter,
+// move left/right 0x30..0x34) across ch1/ch2/ch3.
 //
 // Usage: node test_mixxx_mapping.mjs [events.json]   (JSON on stdin if no arg)
 // JSON:  {"events": [{"status": 144, "data1": 36, "data2": 127}, ...]}
@@ -53,7 +54,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("99 <control> entries", controls.length === 99, `found ${controls.length}`);
+check("104 <control> entries", controls.length === 104, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -63,6 +64,7 @@ check("every entry has group/numeric status+midino/script-binding",
 // Exact routing table: [group, status, midino] — guards against drift.
 // Per deck: 9 press notes (incl. cue-play 0x37) + 8 hotcue-clear notes +
 // 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch) + 8 CCs = 45.
+// Library: 4 legacy rows + 5 v3.6 rows = 9. Master: 5. 45*2 + 9 + 5 = 104.
 const deckRows = (g, sOn, sOff, sCc) => [
     ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37"].map((m) => [g, sOn, m]),
     ...["0x33", "0x34", "0x35", "0x36", "0x3D", "0x3E", "0x3F", "0x40"].map((m) => [g, sOn, m]),
@@ -74,12 +76,15 @@ const EXPECTED = [
     ...deckRows("[Channel2]", "0x91", "0x81", "0xB1"),
     ["[Library]", "0x92", "0x2C"], ["[Library]", "0x92", "0x2D"],
     ["[Library]", "0x92", "0x2E"], ["[Library]", "0x92", "0x2F"],
+    ["[Library]", "0x92", "0x30"], ["[Library]", "0x92", "0x31"],
+    ["[Library]", "0x92", "0x32"], ["[Library]", "0x92", "0x33"],
+    ["[Library]", "0x92", "0x34"],
     ["[Master]", "0xB2", "0x01"], ["[Master]", "0xB2", "0x02"], ["[Master]", "0xB2", "0x04"],
     ["[Master]", "0xB2", "0x05"], ["[Master]", "0xB2", "0x08"],
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.5 spec exactly (99 rows)",
+check("routing table matches v3.6 spec exactly (104 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -139,8 +144,10 @@ const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "
     "pfl", "loadTrack", "beatloop", "loopDouble", "loopHalve", "startTrack",
     "libraryUp", "libraryDown", "pregain", "eqHigh", "eqMid", "eqLow", "filter",
     "volume", "rate", "mainGain", "headGain", "masterBalance", "headMix", "crossfader",
-    "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext"];
-check("var XboxDJ defined with all 44 handlers",
+    "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext",
+    "libraryFocusTracks", "libraryFocusSidebar", "libraryEnter",
+    "libraryMoveLeft", "libraryMoveRight"];
+check("var XboxDJ defined with all 49 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -244,6 +251,11 @@ FEATURES.push(["Master Balance", sweepOK(ccVals("setValue", "[Master]", "balance
 FEATURES.push(["Head Mix", sweepOK(ccVals("setValue", "[Master]", "headMix"))]);
 FEATURES.push(["Library Up", anyCall(F("setValue", "[Library]", "MoveVertical", (v) => v === -1))]);
 FEATURES.push(["Library Down", anyCall(F("setValue", "[Library]", "MoveVertical", (v) => v === 1))]);
+FEATURES.push(["libraryFocusTracks", anyCall(F("setValue", "[Library]", "focused_widget", (v) => v === 3))]);
+FEATURES.push(["libraryFocusSidebar", anyCall(F("setValue", "[Library]", "focused_widget", (v) => v === 2))]);
+FEATURES.push(["libraryEnter", anyCall(F("setValue", "[Library]", "GoToItem", (v) => v === 1))]);
+FEATURES.push(["libraryMoveLeft", anyCall(F("setValue", "[Library]", "MoveLeft", (v) => v === 1))]);
+FEATURES.push(["libraryMoveRight", anyCall(F("setValue", "[Library]", "MoveRight", (v) => v === 1))]);
 {
     const xf = ccVals("setValue", "[Master]", "crossfader");
     const lastCC8 = events.filter((e) => e.status === 0xB2 && e.data1 === 8).pop();

@@ -1,5 +1,5 @@
 // xbox-dj-midi: SDL3 Xbox DJ controller -> ALSA Sequencer MIDI translator for Mixxx.
-// Spatial Console v3.5: 45-node LateNight graph HUD, always-on left-stick nav,
+// Spatial Console v3.6: 45-node LateNight graph HUD, always-on left-stick nav,
 // right-stick knobs, bumper-hold override, cue-play latch, L3/R3 scratch,
 // Start library mode, LB/RB tap mirror jumps, LB+RB+R3 ultimate deck reset,
 // UDP state broadcast for the xbox-dj-hud Wayland overlay.
@@ -270,7 +270,7 @@ struct SimUdp {
     }
 };
 // ---------------------------------------------------------------------------
-// Dashboard (Spatial Console v3.5: 45-node LateNight graph)
+// Dashboard (Spatial Console v3.6: 45-node LateNight graph)
 // ---------------------------------------------------------------------------
 struct EventLog {
     std::vector<std::string> lines; // chronological, oldest first
@@ -372,7 +372,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.5 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.6 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -395,7 +395,14 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     if (mapper.button_active()) std::printf("\033[1m\033[33m[A]\033[0m ");
     if (mapper.b_held()) std::printf("\033[1m\033[36m[B:LOOP]\033[0m ");
     if (mapper.y_held()) std::printf("\033[1m\033[36m[Y:SYNC]\033[0m ");
-    if (mapper.library_mode()) std::printf("\033[1m\033[45m\033[37m LIBRARY \033[0m ");
+    if (mapper.library_mode()) {
+        const char* badge = " LIBRARY ";
+        if (mapper.library_stage() == 1) badge = " LIBRARY: SIDEBAR ";
+        else if (mapper.library_stage() == 2) badge = " LIBRARY: TRACKS ";
+        else if (mapper.library_stage() == 3)
+            badge = mapper.library_target_deck() == 2 ? " PICK DECK -> D2 " : " PICK DECK -> D1 ";
+        std::printf("\033[1m\033[45m\033[37m%s\033[0m ", badge);
+    }
     if (mapper.override_deck() == 1) std::printf("\033[1m\033[46m\033[30m LB: DECK 1 \033[0m ");
     else if (mapper.override_deck() == 2) std::printf("\033[1m\033[43m\033[30m RB: DECK 2 \033[0m ");
     if ((mapper.scratch_deck() & 1) != 0) std::printf("\033[1m\033[36m SCRATCH D1 \033[0m ");
@@ -449,7 +456,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     std::printf("\033[90m  Loop: B    Size: Hold X+LStick"
                 "    Deck Reset (no Gain): LB+RB+R3    LT/RT=Xfade    q=quit\033[0m\n");
     std::printf("\033[90m  JUMPS: M1 Vol  M2 Play  L3 HC1  Back Filter"
-                "  Start Library  LB/RB tap Mirror\033[0m\n");
+                "  Start: Lib (Stick + A Enter/Load + B Back)  LB/RB tap Mirror\033[0m\n");
     std::printf("\033[90m  HC1-8: A=Hit R3=Clr"
                 "    Off-Deck: Hold LB/RB + A/B/Y/M1/M2\033[0m\n");
     std::fflush(stdout);
@@ -604,7 +611,7 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3.5 (45-node graph, default)\n"
+        "  --monitor              live Spatial Console v3.6 (45-node graph, default)\n"
         "  --sim-udp [HOST:PORT]  read EasySMX X15 telemetry (default 127.0.0.1:45822)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"

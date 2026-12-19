@@ -1,4 +1,4 @@
-/* Xbox DJ MIDI — Spatial Console v3.5 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.6 controller script for Mixxx 2.5.
  *
  * 45-node Mixxx LateNight spatial graph (hotcues 1–8), translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
@@ -19,7 +19,9 @@
  * v3.4: note 0x37 = cue-play latch (play = 1); note 0x38 = scratch touch;
  *       CC 0x0B = scratch tick; ch3 notes 0x2E/0x2F = library focus prev/next.
  * v3.5: notes 0x39..0x3C = hotcue 5..8; notes 0x3D..0x40 = hotcue 5..8 clear.
- *       99 controls, 44 handlers. Bumper-hold stick spin is the scratch touch.
+ *       Bumper-hold stick spin is the scratch touch.
+ * v3.6: ch3 notes 0x30..0x34 = library focus tracks / sidebar, enter, move
+ *       left / right. 104 controls, 49 handlers. 0x2E/0x2F stay for compatibility.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -124,6 +126,7 @@ XboxDJ.pfl = function (channel, control, value, status, group) {
 
 XboxDJ.loadTrack = function (channel, control, value, status, group) {
     if (isPress(status, value)) {
+        engine.setValue("[Library]", "focused_widget", 3);
         engine.setValue(group, "LoadSelectedTrack", 1);
         engine.setValue(group, "LoadSelectedTrack", 0);
     }
@@ -162,11 +165,19 @@ XboxDJ.startTrack = function (channel, control, value, status, group) {
 };
 
 XboxDJ.libraryUp = function (channel, control, value, status, group) {
-    if (isPress(status, value)) engine.setValue("[Library]", "MoveVertical", -1);
+    if (isPress(status, value)) {
+        if (engine.getValue("[Library]", "focused_widget") === 0)
+            engine.setValue("[Library]", "focused_widget", 3);
+        engine.setValue("[Library]", "MoveVertical", -1);
+    }
 };
 
 XboxDJ.libraryDown = function (channel, control, value, status, group) {
-    if (isPress(status, value)) engine.setValue("[Library]", "MoveVertical", 1);
+    if (isPress(status, value)) {
+        if (engine.getValue("[Library]", "focused_widget") === 0)
+            engine.setValue("[Library]", "focused_widget", 3);
+        engine.setValue("[Library]", "MoveVertical", 1);
+    }
 };
 
 // Holding Cue and tapping M2 or B: start playback without a separate play tap.
@@ -194,6 +205,30 @@ XboxDJ.libraryFocusPrev = function (channel, control, value, status, group) {
 
 XboxDJ.libraryFocusNext = function (channel, control, value, status, group) {
     if (isPress(status, value)) engine.setValue("[Library]", "MoveFocusForward", 1);
+};
+
+// v3.6 library browser. focused_widget: 2 = sidebar, 3 = tracks.
+XboxDJ.libraryFocusTracks = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue("[Library]", "focused_widget", 3);
+};
+
+XboxDJ.libraryFocusSidebar = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue("[Library]", "focused_widget", 2);
+};
+
+XboxDJ.libraryEnter = function (channel, control, value, status, group) {
+    if (isPress(status, value)) {
+        engine.setValue("[Library]", "GoToItem", 1);
+        engine.setValue("[Library]", "focused_widget", 3);
+    }
+};
+
+XboxDJ.libraryMoveLeft = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue("[Library]", "MoveLeft", 1);
+};
+
+XboxDJ.libraryMoveRight = function (channel, control, value, status, group) {
+    if (isPress(status, value)) engine.setValue("[Library]", "MoveRight", 1);
 };
 
 // ---- Deck knobs (latched relative CCs, 0..127) ---------------------------

@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3.5 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.6 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -1212,45 +1212,62 @@ static void test_v34() {
     check(m.focused() == xboxdj::D1_HC1 && m.scratch_deck() == 0,
           "centered L3 rising edge jumps to Hotcue 1");
 
-    // Library mode.
-    check(walk_to(m, xboxdj::D2_FILTER), "v34 walk to Filter D2");
+    // v3.6: 3-stage library (Tracks -> Sidebar -> off, then Deck Pick).
+    check(walk_to(m, xboxdj::D2_FILTER), "v36 walk to Filter D2");
     check(m.active_deck() == 2, "deck 2 active before library");
     g = GamepadInput{};
     g.start = true;
-    run_col(m, g, 1);
-    check(m.library_mode() && m.focused() == xboxdj::D2_FILTER && m.active_deck() == 2 &&
-              m.last_event() == "LIBRARY D2",
-          "Start toggles Library Mode");
+    evs = run_col(m, g, 1);
+    check(m.library_mode() && m.library_stage() == 2 && m.library_target_deck() == 2 &&
+              m.focused() == xboxdj::D2_FILTER && m.active_deck() == 2 &&
+              m.last_event() == "LIBRARY D2" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 48) == 1,
+          "Start enters Tracks (ch2 note 48, LIBRARY D2)");
+    g = GamepadInput{};
+    g.lt = 1.0f;
+    evs = run_col(m, g, 4);
+    check(!cc_values(evs, 2, 8).empty() && m.library_stage() == 2,
+          "LT crossfader stays live in Tracks");
+    g = GamepadInput{};
+    g.rt = 1.0f;
+    evs = run_col(m, g, 4);
+    check(!cc_values(evs, 2, 8).empty() && m.library_stage() == 2,
+          "RT crossfader stays live in Tracks");
     g = GamepadInput{};
     g.lefty = -1.0f;
     evs = run_col(m, g, 1);
     check(count_note(evs, MidiEvent::Type::NoteOn, 2, 44) == 1 &&
-              m.focused() == xboxdj::D2_FILTER,
-          "library stick up is ch2 note 44");
+              m.focused() == xboxdj::D2_FILTER && m.library_stage() == 2,
+          "Tracks stick up is ch2 note 44");
     g.lefty = 0.0f;
     run_col(m, g, 1);
     g.leftx = 1.0f;
     evs = run_col(m, g, 1);
-    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 47) == 1 &&
-              m.focused() == xboxdj::D2_FILTER,
-          "library stick right is ch2 note 47");
-    g.leftx = -1.0f;
-    evs = run_col(m, g, 1);
-    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 46) == 1, "library stick left is ch2 note 46");
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 48) == 1 &&
+              m.library_stage() == 2 && m.focused() == xboxdj::D2_FILTER,
+          "Tracks stick right refocuses tracks (ch2 note 48)");
+    g.leftx = 0.0f;
+    run_col(m, g, 1);
     g = GamepadInput{};
     g.dpad_down = true;
     evs = run_col(m, g, 1);
     check(count_note(evs, MidiEvent::Type::NoteOn, 2, 45) == 1 &&
-              m.focused() == xboxdj::D2_FILTER,
-          "library D-pad down is ch2 note 45");
+              m.focused() == xboxdj::D2_FILTER && m.library_stage() == 2,
+          "Tracks D-pad down is ch2 note 45");
     g = GamepadInput{};
-    g.lb = true;
     run_col(m, g, 1);
-    g.lb = false;
+    g.dpad_left = true;
     run_col(m, g, 1);
-    check(m.library_mode() && m.active_deck() == 1 && m.focused() == xboxdj::D2_FILTER,
-          "LB tap in library switches to deck 1 without moving focus");
+    check(m.focused() == xboxdj::D2_VOL && m.library_stage() == 2,
+          "M1 outside DeckPick still jumps to Volume");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.back = true;
+    run_col(m, g, 1);
+    check(m.focused() == xboxdj::D2_FILTER && m.library_stage() == 2,
+          "Back returns to Filter inside library");
     const int filt = m.knob_value(1, 5);
+    g = GamepadInput{};
     g.righty = -1.0f;
     evs = run_col(m, g, 5);
     check(evs.empty() && m.knob_value(1, 5) == filt, "right stick gated off in library");
@@ -1266,28 +1283,194 @@ static void test_v34() {
     check(count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 && m.library_mode(),
           "X gated off in library");
     g = GamepadInput{};
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 1 && m.last_event() == "LIBRARY SIDEBAR" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 49) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
+          "B from Tracks opens Sidebar (ch2 note 49) without a beatloop");
+    g = GamepadInput{};
     g.lt = 1.0f;
     evs = run_col(m, g, 4);
-    check(!cc_values(evs, 2, 8).empty(), "LT crossfader stays active in library");
+    check(!cc_values(evs, 2, 8).empty() && m.library_stage() == 1,
+          "LT crossfader stays live in Sidebar");
     g = GamepadInput{};
-    g.a = true;
+    g.rt = 1.0f;
+    evs = run_col(m, g, 4);
+    check(!cc_values(evs, 2, 8).empty() && m.library_stage() == 1,
+          "RT crossfader stays live in Sidebar");
+    g = GamepadInput{};
+    g.leftx = -1.0f;
     evs = run_col(m, g, 1);
-    check(!m.library_mode() && m.last_event() == "LOAD D1" &&
-              count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 1 &&
-              m.focused() == xboxdj::D2_FILTER,
-          "library A loads the active deck and exits");
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 51) == 1 && m.library_stage() == 1,
+          "Sidebar stick left collapses (ch2 note 51)");
+    g.leftx = 0.0f;
+    run_col(m, g, 1);
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 2, 52) == 1 && m.library_stage() == 1,
+          "Sidebar stick right expands (ch2 note 52)");
     g = GamepadInput{};
-    run_col(m, g, 1);
-    g.start = true;
-    run_col(m, g, 1);
-    check(m.library_mode(), "Start re-enters library");
-    g.start = false;
-    run_col(m, g, 1);
     g.b = true;
+    evs = run_col(m, g, 1);
+    check(!m.library_mode() && m.library_stage() == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
+          "B from Sidebar exits with no beatloop");
     evs = run_col(m, g, 1);
     check(!m.library_mode() && count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
               count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
-          "B exits library without a beatloop");
+          "held B after library exit does not start a beatloop");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+
+    g.start = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 2 && m.last_event() == "LIBRARY D2" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 48) == 1,
+          "Start re-enters Tracks");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 1 && count_note(evs, MidiEvent::Type::NoteOn, 2, 49) == 1,
+          "B returns to Sidebar");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 2 && m.last_event() == "LIBRARY TRACKS" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 50) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 0 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "Sidebar A opens Tracks (ch2 note 50) and does not load");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 3 && m.last_event() == "PICK DECK" &&
+              m.library_target_deck() == 2 && m.active_deck() == 2 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 0 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "Tracks A opens Deck Pick and does not load");
+    g = GamepadInput{};
+    g.lt = 1.0f;
+    evs = run_col(m, g, 4);
+    check(!cc_values(evs, 2, 8).empty() && m.library_stage() == 3,
+          "LT crossfader stays live in Deck Pick");
+    g = GamepadInput{};
+    g.rt = 1.0f;
+    evs = run_col(m, g, 4);
+    check(!cc_values(evs, 2, 8).empty() && m.library_stage() == 3,
+          "RT crossfader stays live in Deck Pick");
+    g = GamepadInput{};
+    g.leftx = -1.0f;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 1 && m.library_stage() == 3,
+          "Deck Pick stick left selects deck 1 with no MIDI");
+    g.leftx = 0.0f;
+    run_col(m, g, 1);
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 2 && m.focused() == xboxdj::D2_FILTER,
+          "Deck Pick stick right selects deck 2 with no MIDI");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.lb = true;
+    run_col(m, g, 1);
+    g.lb = false;
+    run_col(m, g, 1);
+    check(m.library_stage() == 3 && m.active_deck() == 1 && m.library_target_deck() == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "LB tap in Deck Pick selects deck 1 without moving focus");
+    g.rb = true;
+    run_col(m, g, 1);
+    g.rb = false;
+    run_col(m, g, 1);
+    check(m.library_stage() == 3 && m.active_deck() == 2 && m.library_target_deck() == 2 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "RB tap in Deck Pick selects deck 2 without moving focus");
+    g = GamepadInput{};
+    g.dpad_left = true;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 1 && m.focused() == xboxdj::D2_FILTER,
+          "M1 in Deck Pick selects deck 1 and does not jump to Volume");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.dpad_right = true;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 2 && m.focused() == xboxdj::D2_FILTER,
+          "M2 in Deck Pick selects deck 2 and does not jump to Play");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.dpad_up = true;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 1 && m.library_stage() == 3,
+          "D-pad up in Deck Pick toggles the deck and does not scroll");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    evs = run_col(m, g, 3);
+    check(evs.empty() && m.library_stage() == 3, "right stick stays gated in Deck Pick");
+    g = GamepadInput{};
+    g.b = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 2 && m.last_event() == "LIBRARY TRACKS" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 48) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
+          "B from Deck Pick returns to Tracks (ch2 note 48)");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 3 && m.last_event() == "PICK DECK" &&
+              m.library_target_deck() == m.active_deck() &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 0,
+          "A from Tracks reopens Deck Pick and still does not load");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.leftx = -1.0f;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 1, "stick left picks deck 1 again");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(!m.library_mode() && m.library_stage() == 0 && m.active_deck() == 1 &&
+              m.last_event() == "LOAD D1" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "Deck Pick A loads deck 1 (ch0 note 44) and exits");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.start = true;
+    evs = run_col(m, g, 1);
+    check(m.library_stage() == 2 && m.library_target_deck() == 1 &&
+              m.last_event() == "LIBRARY D1" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 2, 48) == 1,
+          "Start enters Tracks on deck 1");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.a = true;
+    run_col(m, g, 1);
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    check(m.library_stage() == 3 && m.library_target_deck() == 1, "deck 1 Deck Pick is armed");
+    g.leftx = 1.0f;
+    evs = run_col(m, g, 1);
+    check(evs.empty() && m.library_target_deck() == 2, "stick right picks deck 2");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+    g.a = true;
+    evs = run_col(m, g, 1);
+    check(!m.library_mode() && m.active_deck() == 2 && m.last_event() == "LOAD D2" &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 1 &&
+              m.focused() == xboxdj::D2_FILTER,
+          "Deck Pick A loads deck 2 (ch1 note 44) and exits");
     g = GamepadInput{};
     run_col(m, g, 1);
     check(walk_to(m, xboxdj::CROSSFADER), "graph walk still reaches Crossfader after library");
@@ -1348,11 +1531,11 @@ static void test_v34() {
             hold_ok = false;
     }
     check(hold_ok, "A hold/release on HC5-8 emits notes 57-60");
-    check(xboxdj::kNodeCount == 45, "v3.5 has 45 nodes");
+    check(xboxdj::kNodeCount == 45, "v3.6 has 45 nodes");
 }
 
 int main() {
-    std::printf("Spatial Console v3.5 mapper tests\n");
+    std::printf("Spatial Console v3.6 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();

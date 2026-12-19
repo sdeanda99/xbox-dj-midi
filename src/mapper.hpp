@@ -1,12 +1,13 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.5: 45-node explicit spatial graph (Mixxx LateNight layout,
+// Spatial Console v3.6: 45-node explicit spatial graph (Mixxx LateNight layout,
 // hotcues 1–8) plus single-player pro controls.
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner; A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
 // Y = Sync + jump cursor to the active deck's Sync node;
 // D-Pad Left/Right, L3, Back = instant zone jumps;
-// Start toggles Library Mode; LB/RB pure tap = polar-mirror jumps;
+// Start opens the 3-stage library browser (Tracks -> Sidebar/Deck Pick);
+// LB/RB pure tap = polar-mirror jumps;
 // LB or RB held = off-deck override and vinyl scratch (spin a stick);
 // LB+RB+R3 = ultimate active-deck reset (Gain preserved);
 // A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
@@ -18,6 +19,10 @@
 #include <string>
 #include <vector>
 namespace xboxdj {
+
+// Interactive library browser. Off is the normal console. Start enters Tracks.
+enum class LibraryStage : int { Off = 0, Sidebar = 1, Tracks = 2, DeckPick = 3 };
+
 // One MIDI message produced by the mapper.
 struct MidiEvent {
 enum class Type : std::uint8_t { NoteOn, NoteOff, ControlChange };
@@ -102,7 +107,9 @@ std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20);
 NodeId focused() const { return focused_; }
 const Node& focused_node() const { return kNodes[focused_]; }
 int active_deck() const { return active_deck_; } // 1 or 2
-bool library_mode() const { return library_mode_; }
+bool library_mode() const { return library_stage_ != LibraryStage::Off; }
+int library_stage() const { return static_cast<int>(library_stage_); }
+int library_target_deck() const { return library_deck_; }
 // 0 = not scratching, 1 = Deck 1 (LB), 2 = Deck 2 (RB).
 int scratch_deck() const { return scratch_deck_; }
 // 1 = LB held alone, 2 = RB held alone, 0 = neither or both.
@@ -196,8 +203,9 @@ bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
 bool lb_used_ = false, rb_used_ = false;
 
-// Library mode (Start).
-bool library_mode_ = false;
+// 3-stage library browser (Start). Off until Start; Tracks is the entry stage.
+LibraryStage library_stage_ = LibraryStage::Off;
+int library_deck_ = 1;
 bool b_swallowed_ = false; // B rising edge consumed (cue-play or library exit)
 bool y_swallowed_ = false; // Y gated off (library) until release
 // Vinyl scratch while exactly one bumper is held. scratch_deck_ is 0/1/2.

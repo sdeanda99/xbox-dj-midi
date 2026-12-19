@@ -3,7 +3,7 @@
   <info>
     <name>Xbox DJ MIDI</name>
     <author>xbox-dj-midi</author>
-    <description>Xbox controller Spatial Console v3.5 Mixxx LateNight dual-deck mapping via xbox-dj-midi ALSA bridge</description>
+    <description>Xbox controller Spatial Console v3.6 Mixxx LateNight dual-deck mapping via xbox-dj-midi ALSA bridge</description>
   </info>
   <controller id="Xbox DJ MIDI">
     <scriptfiles>
@@ -716,6 +716,42 @@
         <key>XboxDJ.libraryFocusNext</key>
         <status>0x92</status>
         <midino>0x2F</midino>
+        <options><script-binding/></options>
+      </control>
+      <!-- v3.6: 3-stage library browser (ch3 notes 0x30..0x34). 0x2E/0x2F stay. -->
+      <control>
+        <group>[Library]</group>
+        <key>XboxDJ.libraryFocusTracks</key>
+        <status>0x92</status>
+        <midino>0x30</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Library]</group>
+        <key>XboxDJ.libraryFocusSidebar</key>
+        <status>0x92</status>
+        <midino>0x31</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Library]</group>
+        <key>XboxDJ.libraryEnter</key>
+        <status>0x92</status>
+        <midino>0x32</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Library]</group>
+        <key>XboxDJ.libraryMoveLeft</key>
+        <status>0x92</status>
+        <midino>0x33</midino>
+        <options><script-binding/></options>
+      </control>
+      <control>
+        <group>[Library]</group>
+        <key>XboxDJ.libraryMoveRight</key>
+        <status>0x92</status>
+        <midino>0x34</midino>
         <options><script-binding/></options>
       </control>
     </controls>

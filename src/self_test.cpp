@@ -1,4 +1,4 @@
-// Spatial Console v3.5 self-test: every rule and all 45 graph nodes, driven by
+// Spatial Console v3.6 self-test: every rule and all 45 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
@@ -89,7 +89,7 @@ std::optional<PathStep> bfs_path(xboxdj::NodeId from,
 } // namespace
 
 int run_self_test(int delay_ms, int wait_subscriber_ms) {
-    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.5) ===\n");
+    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.6) ===\n");
 
     xboxdj::MidiOut midi;
     std::string err;
@@ -962,34 +962,127 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         run(g, 1);
 
         g.start = true;
-        run(g, 1);
-        add("P13 library on", "LIBRARY D1, focus stays",
-            mapper.library_mode() && mapper.focused() == stayed &&
-                mapper.last_event() == "LIBRARY D1",
-            mapper.last_event());
-        g = xboxdj::GamepadInput{};
-        g.lefty = -1.0f;
         mark = all.size();
         run(g, 1);
-        add("P13 library stick up", "ch2 note 44, focus stays",
-            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 44) == 1 &&
-                mapper.focused() == stayed,
-            "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 44)));
+        add("P13 library enter tracks", "ch2 note 48, Tracks, LIBRARY D1, focus stays",
+            mapper.library_mode() && mapper.library_stage() == 2 &&
+                mapper.library_target_deck() == 1 && mapper.focused() == stayed &&
+                mapper.last_event() == "LIBRARY D1" &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 48) == 1,
+            mapper.last_event());
         g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.b = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 library B to sidebar", "ch2 note 49, LIBRARY SIDEBAR, no beatloop",
+            mapper.library_stage() == 1 && mapper.last_event() == "LIBRARY SIDEBAR" &&
+                mapper.focused() == stayed &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 49) == 1 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 46) == 0,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
         g.leftx = -1.0f;
         mark = all.size();
         run(g, 1);
-        add("P13 library focus prev", "ch2 note 46",
-            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 46) == 1,
-            "ons=" + std::to_string(count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 46)));
+        add("P13 sidebar stick left", "ch2 note 51",
+            mapper.library_stage() == 1 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 51) == 1,
+            "ons=" + std::to_string(
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 51)));
         g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.leftx = 1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 sidebar stick right", "ch2 note 52",
+            mapper.library_stage() == 1 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 52) == 1,
+            "ons=" + std::to_string(
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 52)));
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
         g.a = true;
         mark = all.size();
         run(g, 1);
-        add("P13 library load", "LOAD D1 note 44 ch0, library exits",
-            !mapper.library_mode() && mapper.last_event() == "LOAD D1" &&
-                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 1 &&
+        add("P13 sidebar A opens tracks", "ch2 note 50, LIBRARY TRACKS, no load",
+            mapper.library_stage() == 2 && mapper.last_event() == "LIBRARY TRACKS" &&
+                mapper.focused() == stayed &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 50) == 1 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 0,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.a = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 tracks A opens deck pick", "PICK DECK, no load yet",
+            mapper.library_stage() == 3 && mapper.last_event() == "PICK DECK" &&
+                mapper.library_target_deck() == mapper.active_deck() &&
+                mapper.focused() == stayed &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 0 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 44) == 0,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.leftx = 1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 deck pick stick right", "target deck 2, no MIDI",
+            mapper.library_stage() == 3 && mapper.library_target_deck() == 2 &&
+                mapper.focused() == stayed && window(mark).empty(),
+            "deck=" + std::to_string(mapper.library_target_deck()));
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.b = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 deck pick B back to tracks", "ch2 note 48, LIBRARY TRACKS",
+            mapper.library_stage() == 2 && mapper.last_event() == "LIBRARY TRACKS" &&
+                mapper.focused() == stayed &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 2, 48) == 1 &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 46) == 0,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.a = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 tracks A reopens deck pick", "PICK DECK again, no load",
+            mapper.library_stage() == 3 && mapper.last_event() == "PICK DECK" &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 0 &&
                 mapper.focused() == stayed,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.leftx = -1.0f;
+        mark = all.size();
+        run(g, 1);
+        add("P13 deck pick stick left", "target deck 1, no MIDI",
+            mapper.library_stage() == 3 && mapper.library_target_deck() == 1 &&
+                mapper.focused() == stayed && window(mark).empty(),
+            "deck=" + std::to_string(mapper.library_target_deck()));
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        g.a = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 deck pick A loads D1", "LOAD D1 note 44 ch0, library exits",
+            !mapper.library_mode() && mapper.library_stage() == 0 &&
+                mapper.last_event() == "LOAD D1" && mapper.focused() == stayed &&
+                count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 0, 44) == 1,
             mapper.last_event());
         g = xboxdj::GamepadInput{};
         run(g, 1);

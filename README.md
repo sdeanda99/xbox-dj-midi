@@ -1,4 +1,4 @@
-# xbox-dj-midi — Spatial Console v3.5
+# xbox-dj-midi — Spatial Console v3.6
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
@@ -116,18 +116,18 @@ active deck):
 | **Right Stick** | Master knob turner: turns only the focused KNOB (stick up = increase; horizontal knobs use right/left). Latched 0..127, emitted only on integer change; value persists when you leave the node. Never moves the cursor. Frozen while a bumper is held (that stick is the scratch wheel) and inside Library Mode. |
 | **R3** (stick click) | Rising edge. On a focused KNOB, reset it to its default (64; Volume = 100) and force-emit its CC, including Gain when that node is focused. On a focused hotcue (Hc1–Hc8), clear it (notes 51–54 for Hc1–Hc4, notes 61–64 for Hc5–Hc8). Silent on other BTN nodes. A bumper hold consumes the click instead. |
 | **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. While A is holding Cue (note 37), M2 or B pulses cue-play latch (note 55) instead of jumping to Play or toggling the beatloop. |
-| **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). With Cue held, B is the cue-play latch (note 55) instead. In Library Mode, B exits the browser. |
+| **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). With Cue held, B is the cue-play latch (note 55) instead. In Library Mode, B steps back one level (Deck Pick → Tracks, Tracks → Sidebar, Sidebar → off) and a held B never starts a beatloop. |
 | **Y** | Instant sync toggle on the active deck, and jumps the cursor to that deck's Sync node. |
 | **X** | Tap (release): load-selected-track on the active deck. Hold: Left Stick up/down sizes the loop (double / halve, 380 ms initial, 160 ms repeat) — the cursor never moves while X is held, and no Load fires on release. |
-| **LB / RB** | Pure tap (release, unused): polar-opposite mirror jump. LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). In Library Mode a pure tap switches the active deck (LB = 1, RB = 2) without moving the cursor. |
+| **LB / RB** | Pure tap (release, unused): polar-opposite mirror jump. LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). In Library Mode a pure tap switches the active deck and the deck-picker target (LB = 1, RB = 2) without moving the cursor. |
 | **LB or RB held** | Off-deck override. Exactly one bumper routes new button presses to that deck and does not move focus or the active deck: A = Cue (note 37), A+M2/B = cue-play (note 55), B = beatloop (note 46), Y = Sync (note 38, no jump), X = Load / loop size, M2 = Play (note 36), M1 = PFL (note 43), D-pad Up/Down/Back/Start = holdable hotcues 1–4 (notes 39–42). Spin either stick past radius 0.45 to scratch that deck (note 56, CC 11). Counter-clockwise is forward (CC 11 > 64); clockwise rewinds (CC 11 < 64). X hold takes priority and sizes the loop instead. Releasing the bumper ends the scratch and does not mirror. A pure tap (no button, no scratch) still mirror-jumps. |
 | **LB + RB + R3** | Ultimate Active-Deck Reset: resets 6 knobs of the active deck (EQ Hi/Mid/Lo, Filter, Rate → 64, Volume → 100) and force-emits those CCs. Gain (CC 1) stays where it is and is not emitted. Suppresses both mirror jumps until the bumpers are released. This never enters scratch. |
 | **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. Stays live in Library Mode. |
-| **D-pad ↑ / ↓** | Library browse up / down (ch3 notes 44 / 45), including inside Library Mode. Under a bumper hold they are hotcues 1 and 2 instead. |
-| **D-pad ← / →** (M1 / M2) | Instant zone jump: Volume of the active deck / Play of the active deck. M2 while Cue is held is the cue-play latch. |
+| **D-pad ↑ / ↓** | Library browse up / down (ch3 notes 44 / 45), including inside Sidebar and Tracks. In Deck Pick they toggle the target deck and do not scroll. Under a bumper hold they are hotcues 1 and 2 instead. |
+| **D-pad ← / →** (M1 / M2) | Instant zone jump: Volume of the active deck / Play of the active deck. In Deck Pick, M1 selects Deck 1 and M2 selects Deck 2 instead of moving focus. M2 while Cue is held is the cue-play latch. |
 | **L3** (stick click) | Rising edge: jump to Hotcue 1 of the active deck. During a bumper hold it only marks the bumper used, so the release does not mirror. |
 | **Back** | Instant zone jump: Filter of the active deck. |
-| **Start** | Toggle Library Mode (focus stays put). Left stick up/down/left/right browses the library (ch3 notes 44/45/46/47, same 380/160 ms cadence). D-pad up/down still steps the list. A loads onto the active deck and exits. B or Start exits. LB/RB taps switch the active deck. Right stick, X, Y, L3, and plain R3 are gated off. |
+| **Start** | Opens the 3-stage library browser on the track list (ch3 note 48 focuses Mixxx tracks) and records LIBRARY D1 or D2. Focus stays put. Left stick uses the same 380/160 ms cadence. Tracks: up/down scrolls (notes 44/45), left opens the sidebar (note 49), right refocuses tracks (note 48). Sidebar: up/down scrolls, left collapses a folder (note 51), right expands it (note 52). A on the sidebar opens tracks (note 50). A on tracks opens the deck picker and does not load. In Deck Pick the stick, D-pad, LB/RB, and M1/M2 choose Deck 1 or 2 with no library MIDI; A loads that deck (note 44) and exits. B goes back one level (Deck Pick → Tracks note 48, Tracks → Sidebar note 49, Sidebar → off). Start exits from any stage. Right stick, X, Y, L3, and plain R3 stay gated. LT/RT stay live. |
 
 ## NoteOff hotcue/cue fix
 
@@ -156,8 +156,13 @@ every mouse click still falls through to the deck underneath.
   knobs, `A: Press  R3: Clear` on hotcues, `A: Cue  |  Hold A + B/M2: Cue->Play`
   on Cue, `A: Press` on other buttons, and `X: Loop Size` while X is held.
 - **Combo cheat sheet**: a two-line dark pill docks on the bottom edge of the
-  Mixxx window (it hides with the HUD). Set `XBOX_DJ_HUD_NO_CHEAT=1` to
-  suppress it. The terminal dashboard prints the same four-line sheet.
+  Mixxx window (it hides with the HUD). Line 2 includes
+  `Start: Lib (Stick + A Enter/Load + B Back)`. Set `XBOX_DJ_HUD_NO_CHEAT=1`
+  to suppress it. The terminal dashboard prints the same four-line sheet.
+- **Library browser**: Sidebar draws a purple border on the left library
+  column, Tracks draws it on the track list, and Deck Pick keeps that tracks
+  border and centers a glass card (`LOAD SELECTED SONG TO:`) with a glowing
+  Deck 1 (cyan) or Deck 2 (orange) pill.
 - **Window tracking**: the Mixxx window rect is polled every ~120 ms from
   the Hyprland IPC socket (`j/activeworkspace` + `j/clients` +
   `j/monitors`), so the highlight follows Mixxx across monitors and
@@ -183,13 +188,13 @@ as `RESET D1` / `CLR HC1`); the overlay listens non-blocking on the GLib
 main loop. On X11 or headless the overlay simply stays dark — the terminal
 dashboard (`--monitor`) remains available.
 
-## MIDI layout (99 bindings, 44 handlers)
+## MIDI layout (104 bindings, 49 handlers)
 
 | Channel | Notes | CCs |
 |---------|-------|-----|
 | Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues 1–4*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start, 51–54 hotcue 1–4 clear, 55 cue-play, 56 scratch touch*, 57–60 hotcues 5–8*, 61–64 hotcue 5–8 clear | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate, 11 scratch |
 | Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
-| Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down, 46 focus prev, 47 focus next | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
+| Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down, 46 focus prev, 47 focus next, 48 focus tracks, 49 focus sidebar, 50 enter, 51 move left, 52 move right | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
 
 \* dual-bound NoteOn + NoteOff (cue, hotcues 1–8, scratch touch). Hotcue clear
 (51–54 and 61–64) and the cue-play latch (55) are NoteOn-only. Scratch CC 11
@@ -228,7 +233,7 @@ xbox-dj-midi --check-device   # gamepad / dongle / ALSA port report, exits 0
 xbox-dj-midi --sim-udp        # drive live from easysmx-x15-sim UDP telemetry
                               # (default 127.0.0.1:45822, or HOST:PORT / PORT;
                               # no uinput root access needed)
-xbox-dj-midi --self-test      # 64-check synthetic run on the real ALSA port
+xbox-dj-midi --self-test      # 71-check synthetic run on the real ALSA port
 xbox-dj-midi --monitor        # live 2D console dashboard (q / Ctrl-C to quit)
 xbox-dj-midi --verbose        # plain-text MIDI stream instead of dashboard
 ```
@@ -246,9 +251,9 @@ dongle stuck in idle (receiver-update) mode and prints recovery steps
 | `src/usb_probe.*` | Device/dongle diagnostics |
 | `src/hud_tx.*` | Non-blocking UDP state broadcaster (127.0.0.1:45821) for the HUD |
 | `src/hud_overlay.cpp` | Native Wayland always-on-top click-through HUD (`xbox-dj-hud`, GTK4 layer-shell) |
-| `src/self_test.cpp` | 64-check spatial self-test on the real ALSA port |
+| `src/self_test.cpp` | 71-check spatial self-test on the real ALSA port |
 | `src/main.cpp` | 2D console dashboard, `--check-device`, `--verbose` |
-| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (99 bindings) |
+| `mixxx/Xbox_DJ_MIDI.midi.xml` | Mixxx controller preset (104 bindings) |
 | `mixxx/Xbox_DJ_MIDI.midi.js` | Mixxx controller script |
 | `config/config.json` | Default tuning incl. nav timing |
 | `config/hud_layout.json` | 47 HUD boxes (45 controls + two jog rings) for `xbox-dj-hud` |

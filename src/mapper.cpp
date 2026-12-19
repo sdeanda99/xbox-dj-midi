@@ -8,7 +8,7 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3.5: 45-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.6: 45-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
@@ -134,7 +134,8 @@ void Mapper::reset() {
     bumper_chord_ = false;
     lb_used_ = false;
     rb_used_ = false;
-    library_mode_ = false;
+    library_stage_ = LibraryStage::Off;
+    library_deck_ = 1;
     b_swallowed_ = false;
     y_swallowed_ = false;
     scratch_deck_ = 0;
@@ -327,16 +328,39 @@ void Mapper::quick_r3(std::vector<MidiEvent>& out) {
 void Mapper::enter_library(std::vector<MidiEvent>& out) {
     if (hold_y_.held) update_hold(hold_y_, false, 0, 0, out);
     end_scratch(out);
-    library_mode_ = true;
+    // Enter on the track list and point Mixxx [Library].focused_widget at it.
+    library_stage_ = LibraryStage::Tracks;
+    library_deck_ = active_deck_;
     reset_nav();
+    pulse_note(out, 2, 48); // libraryFocusTracks
     record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
 }
 
 void Mapper::emit_library_step(std::vector<MidiEvent>& out, int axis, int sign) {
-    int note;
-    if (axis == 1) note = sign < 0 ? 46 : 47; // left = focus prev, right = next
-    else note = sign < 0 ? 44 : 45;           // up / down
-    pulse_note(out, 2, note);
+    if (library_stage_ == LibraryStage::Sidebar) {
+        if (axis == 1) pulse_note(out, 2, sign < 0 ? 51 : 52); // collapse / expand
+        else pulse_note(out, 2, sign < 0 ? 44 : 45);
+        return;
+    }
+    if (library_stage_ == LibraryStage::Tracks) {
+        if (axis == 1) {
+            if (sign < 0) {
+                library_stage_ = LibraryStage::Sidebar;
+                pulse_note(out, 2, 49); // libraryFocusSidebar
+                record_event("LIBRARY SIDEBAR");
+            } else {
+                pulse_note(out, 2, 48); // keep the track list focused
+            }
+        } else {
+            pulse_note(out, 2, sign < 0 ? 44 : 45);
+        }
+        return;
+    }
+    if (library_stage_ == LibraryStage::DeckPick) {
+        // Pick the destination deck without moving the library selection.
+        if (axis == 1) library_deck_ = sign < 0 ? 1 : 2;
+        else library_deck_ = library_deck_ == 1 ? 2 : 1;
+    }
 }
 
 void Mapper::emit_cue_play(std::vector<MidiEvent>& out) {
@@ -464,8 +488,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     if (in.lb && in.rb) bumper_chord_ = true;
     if (!in.lb && lb_held_) {
         if (!lb_used_ && !bumper_chord_) {
-            if (library_mode_) {
+            if (library_mode()) {
                 active_deck_ = 1;
+                library_deck_ = 1;
             } else if (!in.rb) {
                 const Node& n = kNodes[focused_];
                 if (n.deck == 2) {
@@ -480,8 +505,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     lb_held_ = in.lb;
     if (!in.rb && rb_held_) {
         if (!rb_used_ && !bumper_chord_) {
-            if (library_mode_) {
+            if (library_mode()) {
                 active_deck_ = 2;
+                library_deck_ = 2;
             } else if (!in.lb) {
                 const Node& n = kNodes[focused_];
                 if (n.deck == 1) {
@@ -507,14 +533,14 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
             x_held_ = true;
             x_used_for_loop_ = false;
             x_deck_ = ovr;
-        } else if (!library_mode_) {
+        } else if (!library_mode()) {
             x_held_ = true;
             x_used_for_loop_ = false;
             x_deck_ = active_deck_;
         }
     } else if (!in.x && x_held_) {
         x_held_ = false;
-        if (!x_used_for_loop_ && !(library_mode_ && ovr == 0)) {
+        if (!x_used_for_loop_ && !(library_mode() && ovr == 0)) {
             pulse_note(out, x_deck_ - 1, 44);
         }
         loop_sign_ = 0;
@@ -528,7 +554,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     // navigation and knob turns so a stick can scratch that deck. X loop
     // sizing takes priority (and ends scratch). Library Mode browses.
     // Otherwise the stick is the always-on navigator, or loop sizing.
-    const bool scratch_gate = ovr != 0 && !library_mode_ && !x_held_;
+    const bool scratch_gate = ovr != 0 && !library_mode() && !x_held_;
     if (scratch_gate) {
         reset_nav();
         loop_sign_ = 0;
@@ -539,7 +565,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     }
     if (scratch_gate) {
         // Both sticks belong to the scratch gate. Navigation stays frozen.
-    } else if (x_held_ && !(library_mode_ && ovr == 0)) {
+    } else if (x_held_ && !(library_mode() && ovr == 0)) {
         const int sign = in.lefty < -cfg_.nav_threshold ? -1
                          : in.lefty > cfg_.nav_threshold ? +1
                                                           : 0;
@@ -557,7 +583,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
                 loop_timer_ms_ += cfg_.nav_repeat_ms;
             }
         }
-    } else if (library_mode_) {
+    } else if (library_mode()) {
         int axis = 0, sign = 0;
         stick_axis(in.leftx, in.lefty, cfg_.nav_threshold, axis, sign);
         if (axis == 0) {
@@ -596,7 +622,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     }
 
     // ---- Right stick: focused knob. Frozen by the scratch gate and Library. ----
-    if (!scratch_gate && !library_mode_) {
+    if (!scratch_gate && !library_mode()) {
         const Node& n = kNodes[focused_];
         if (n.knob) {
             double d;
@@ -622,12 +648,24 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_a_, true, ovr - 1, 37, out);
-        } else if (library_mode_) {
-            const int ch = active_deck_ - 1;
-            pulse_note(out, ch, 44);
-            record_event(active_deck_ == 2 ? "LOAD D2" : "LOAD D1");
-            library_mode_ = false;
-            reset_nav();
+        } else if (library_mode()) {
+            if (library_stage_ == LibraryStage::Sidebar) {
+                pulse_note(out, 2, 50); // libraryEnter: open the highlighted folder
+                library_stage_ = LibraryStage::Tracks;
+                reset_nav();
+                record_event("LIBRARY TRACKS");
+            } else if (library_stage_ == LibraryStage::Tracks) {
+                library_stage_ = LibraryStage::DeckPick;
+                library_deck_ = active_deck_;
+                reset_nav();
+                record_event("PICK DECK");
+            } else if (library_stage_ == LibraryStage::DeckPick) {
+                active_deck_ = library_deck_;
+                pulse_note(out, library_deck_ - 1, 44);
+                record_event(library_deck_ == 2 ? "LOAD D2" : "LOAD D1");
+                library_stage_ = LibraryStage::Off;
+                reset_nav();
+            }
         } else {
             const Node& n = kNodes[focused_];
             if (n.knob) hold_a_ = Hold{};
@@ -654,9 +692,21 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         } else if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_b_, true, ovr - 1, 46, out);
-        } else if (library_mode_) {
-            library_mode_ = false;
-            reset_nav();
+        } else if (library_mode()) {
+            if (library_stage_ == LibraryStage::DeckPick) {
+                library_stage_ = LibraryStage::Tracks;
+                pulse_note(out, 2, 48);
+                reset_nav();
+                record_event("LIBRARY TRACKS");
+            } else if (library_stage_ == LibraryStage::Tracks) {
+                library_stage_ = LibraryStage::Sidebar;
+                pulse_note(out, 2, 49);
+                reset_nav();
+                record_event("LIBRARY SIDEBAR");
+            } else {
+                library_stage_ = LibraryStage::Off;
+                reset_nav();
+            }
             b_swallowed_ = true;
         } else {
             update_hold(hold_b_, true, active_deck_ - 1, 46, out);
@@ -671,7 +721,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_y_, true, ovr - 1, 38, out);
-        } else if (library_mode_) {
+        } else if (library_mode()) {
             y_swallowed_ = true;
         } else {
             update_hold(hold_y_, true, active_deck_ - 1, 38, out);
@@ -685,6 +735,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         if (ovr != 0) {
             mark_override_used(ovr);
             pulse_note(out, ovr - 1, 43);
+        } else if (library_stage_ == LibraryStage::DeckPick) {
+            library_deck_ = 1;
         } else {
             set_focused(active_deck_ == 2 ? D2_VOL : D1_VOL);
         }
@@ -699,6 +751,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         } else if (ovr != 0) {
             mark_override_used(ovr);
             pulse_note(out, ovr - 1, 36);
+        } else if (library_stage_ == LibraryStage::DeckPick) {
+            library_deck_ = 2;
         } else {
             set_focused(active_deck_ == 2 ? D2_PLAY : D1_PLAY);
         }
@@ -712,6 +766,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_hc_up_, true, ovr - 1, 39, out);
+        } else if (library_stage_ == LibraryStage::DeckPick) {
+            library_deck_ = library_deck_ == 1 ? 2 : 1;
         } else {
             pulse_note(out, 2, 44);
         }
@@ -724,6 +780,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_hc_down_, true, ovr - 1, 40, out);
+        } else if (library_stage_ == LibraryStage::DeckPick) {
+            library_deck_ = library_deck_ == 1 ? 2 : 1;
         } else {
             pulse_note(out, 2, 45);
         }
@@ -750,8 +808,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_hc_start_, true, ovr - 1, 42, out);
-        } else if (library_mode_) {
-            library_mode_ = false;
+        } else if (library_mode()) {
+            library_stage_ = LibraryStage::Off;
             reset_nav();
             record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
         } else {
@@ -765,7 +823,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     // the bumper so release does not mirror.
     if (in.l3 && !prev_l3_) {
         if (ovr != 0) mark_override_used(ovr);
-        else if (!library_mode_) set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
+        else if (!library_mode()) set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
     }
     prev_l3_ = in.l3;
 
@@ -779,7 +837,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
             ultimate_reset(out);
         } else if (ovr != 0) {
             mark_override_used(ovr);
-        } else if (!library_mode_) {
+        } else if (!library_mode()) {
             quick_r3(out);
         }
     }

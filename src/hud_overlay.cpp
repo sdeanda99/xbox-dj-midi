@@ -119,6 +119,8 @@ struct HudState {
     std::string event;     // timed event: "RESET D1", "CLR HC3", ...
     std::string up, down, left, right;
     bool lib_mode = false;
+    int lib_stage = 0; // 0 off, 1 sidebar, 2 tracks, 3 deck pick
+    int lib_deck = 1;  // deck the picker will load
     int scratch = 0;   // bit 0 = deck 1, bit 1 = deck 2
     int ovr_deck = 0;  // 1 = LB, 2 = RB, 0 = none
 };
@@ -174,6 +176,12 @@ void parse_state(const char* json) {
     json_str(json, "left", g_state.left);
     json_str(json, "right", g_state.right);
     g_state.lib_mode = json_bool(json, "lib_mode");
+    // Older bridges omit lib_stage. A live library then means the track list.
+    if (json_val(json, "lib_stage") == nullptr)
+        g_state.lib_stage = g_state.lib_mode ? 2 : 0;
+    else
+        g_state.lib_stage = json_int(json, "lib_stage", 0);
+    g_state.lib_deck = json_int(json, "lib_deck", g_state.deck == 2 ? 2 : 1);
     g_state.scratch = json_int(json, "scratch", 0);
     g_state.ovr_deck = json_int(json, "ovr_deck", 0);
 }
@@ -692,19 +700,117 @@ void box_pos(const CtrlBox& b, double& x, double& y) {
     y = g_hypr.win_y + b.dy + g_window_ay * (g_hypr.win_h - g_window_ref_h) + (g_hide_menubar ? 0.0 : g_menubar_dy);
 }
 
-// Library border over the bottom Mixxx pane, scratch jog rings, and the
-// bumper-override pill. Drawn even when the focused id is missing.
+// Center `text` in the box (x, y, w, h). Pango alignment owns the horizontal
+// center; the origin is the box's left edge.
+void paint_centered(cairo_t* cr, const char* font, const char* text,
+                    double x, double y, double w, double h,
+                    double r, double g, double b, double a) {
+    PangoLayout* layout = pango_cairo_create_layout(cr);
+    PangoFontDescription* desc = pango_font_description_from_string(font);
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+    pango_layout_set_width(layout, static_cast<int>(std::max(1.0, w) * PANGO_SCALE));
+    pango_layout_set_text(layout, text, -1);
+    int th = 0;
+    pango_layout_get_pixel_size(layout, nullptr, &th);
+    cairo_set_source_rgba(cr, r, g, b, a);
+    cairo_move_to(cr, x, y + std::max(0.0, (h - th) / 2.0));
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
+// Deck-picker card centered on the tracks pane. The selected pill glows in
+// that deck's color; the other pill stays dim.
+void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, double pane_h,
+                      int lib_deck) {
+    double cw = 420.0;
+    double ch = 112.0;
+    if (pane_w < cw) cw = std::max(80.0, pane_w);
+    if (pane_h < ch) ch = std::max(48.0, pane_h);
+    double mx = pane_x + (pane_w - cw) / 2.0;
+    double my = pane_y + (pane_h - ch) / 2.0;
+    if (g_hypr.mon_w_log > 0) {
+        mx = std::clamp(mx, 3.0, std::max(3.0, g_hypr.mon_w_log - cw - 3.0));
+        my = std::clamp(my, 3.0, std::max(3.0, g_hypr.mon_h_log - ch - 3.0));
+    }
+    const bool d1 = lib_deck == 1;
+    const bool d2 = lib_deck == 2;
+    const Rgb stroke = d1 ? kCyan : d2 ? kOrange : kPurple;
+
+    rounded_rect(cr, mx, my, cw, ch, 12.0);
+    cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.94);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 2.0);
+    cairo_set_source_rgba(cr, stroke.r, stroke.g, stroke.b, 0.95);
+    cairo_stroke(cr);
+
+    paint_centered(cr, "Sans Bold 11", "LOAD SELECTED SONG TO:",
+                   mx, my + 6.0, cw, 18.0, 0.96, 0.96, 0.97, 1.0);
+
+    const double pill_h = std::min(36.0, std::max(18.0, ch - 62.0));
+    const double pill_w = std::min(170.0, std::max(40.0, (cw - 36.0) / 2.0));
+    const double gap = 16.0;
+    const double row_w = pill_w * 2.0 + gap;
+    const double px0 = mx + (cw - row_w) / 2.0;
+    const double py = my + 28.0;
+    auto pill = [&](double px, const char* label, bool on, Rgb col) {
+        rounded_rect(cr, px, py, pill_w, pill_h, pill_h / 2.0);
+        if (on) {
+            cairo_set_source_rgba(cr, col.r, col.g, col.b, 0.32);
+            cairo_fill_preserve(cr);
+            cairo_set_line_width(cr, 2.0);
+            cairo_set_source_rgba(cr, col.r, col.g, col.b, 1.0);
+            cairo_stroke(cr);
+            paint_centered(cr, "Sans Bold 12", label, px, py, pill_w, pill_h,
+                           col.r, col.g, col.b, 1.0);
+        } else {
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.05);
+            cairo_fill_preserve(cr);
+            cairo_set_line_width(cr, 1.0);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.28);
+            cairo_stroke(cr);
+            paint_centered(cr, "Sans Bold 12", label, px, py, pill_w, pill_h,
+                           0.75, 0.75, 0.78, 0.55);
+        }
+    };
+    pill(px0, "DECK 1", d1, kCyan);
+    pill(px0 + pill_w + gap, "DECK 2", d2, kOrange);
+
+    paint_centered(cr, "Sans 9",
+                   "Left Stick / LB / RB: Pick Deck  |  A: Load  |  B: Back",
+                   mx + 8.0, my + ch - 24.0, cw - 16.0, 16.0, 0.82, 0.84, 0.88, 1.0);
+}
+
+// Library border over the sidebar or tracks pane, the deck-picker card,
+// scratch jog rings, and the bumper-override pill. Drawn even when the
+// focused id is missing.
 void draw_mode_overlays(cairo_t* cr, const HudState& s) {
     const double y_adj = g_window_ay * (g_hypr.win_h - g_window_ref_h) +
                          (g_hide_menubar ? 0.0 : g_menubar_dy);
-    if (s.lib_mode) {
-        const double x = g_hypr.win_x + 6.0;
+    if (s.lib_stage == 1 || s.lib_stage == 2 || s.lib_stage == 3) {
+        const double side_w = std::min(268.0, g_hypr.win_w * 0.22);
         const double y = g_hypr.win_y + 412.0 + y_adj;
-        const double w = g_hypr.win_w - 12.0;
+        double x = g_hypr.win_x + 6.0;
+        double w = side_w;
+        if (s.lib_stage != 1) {
+            x = g_hypr.win_x + side_w + 8.0;
+            w = g_hypr.win_w - (x - g_hypr.win_x) - 6.0;
+        }
         const double h = g_hypr.win_h - (y - g_hypr.win_y) - 6.0;
         if (w > 8.0 && h > 8.0) {
             draw_highlight(cr, x, y, w, h, kPurple, kBorderPx);
-            draw_banner(cr, x, y + 8.0, w, "LIBRARY MODE", kPurple);
+            if (s.lib_stage == 1) {
+                draw_banner(cr, x, y + 8.0, w,
+                            "LIBRARY: SIDEBAR  |  Stick: Browse / R: Expand  |  A: Open Tracks  |  B: Exit",
+                            kPurple);
+            } else if (s.lib_stage == 2) {
+                draw_banner(cr, x, y + 8.0, w,
+                            "LIBRARY: TRACKS  |  Stick: Pick Song  |  A: Choose Deck  |  B: Sidebar",
+                            kPurple);
+            } else {
+                draw_deck_picker(cr, x, y, w, h, s.lib_deck);
+            }
         }
     }
     auto jog = [&](const char* id, const char* label, Rgb col) {
@@ -735,7 +841,7 @@ void draw_cheat_sheet(cairo_t* cr, const HudState&) {
 
     const char* text =
         "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  Loop: B  Size: Hold X+LStick  |  Deck Reset(no Gain): LB+RB+R3\n"
-        "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  Start: Library  LB/RB(tap): Mirror  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2";
+        "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  Start: Lib (Stick + A Enter/Load + B Back)  LB/RB(tap): Mirror  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2";
 
     const double avail = std::max(40.0, g_hypr.win_w - 16.0);
     PangoLayout* layout = pango_cairo_create_layout(cr);
