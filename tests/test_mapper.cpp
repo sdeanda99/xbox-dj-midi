@@ -1,4 +1,4 @@
-// Unit tests for the Spatial Console v3.6 mapper (pure C++, no SDL/ALSA).
+// Unit tests for the Spatial Console v3.7 mapper (pure C++, no SDL/ALSA).
 #include "../src/mapper.hpp"
 
 #include <cmath>
@@ -581,18 +581,25 @@ static void test_lb_rb_mirror() {
     check(m.focused() == xboxdj::D1_CUE, "LB release jump D2_CUE -> D1_CUE");
 }
 
-// v3.5: LB+RB chord + R3 resets EQ/filter/rate/volume and leaves Gain (CC 1).
+// v3.7: LB+RB chord + R3 resets EQ/filter/volume, turns Sync off (note 65),
+// and leaves Gain (CC 1) AND Rate (CC 10) untouched.
 // The chord latches so bumper releases never mirror-jump.
 static void test_bumper_chord_reset() {
     Mapper m;
     ensure_deck(m, 1);
-    // Move Gain off 64 first. The chord must not touch it or emit CC 1.
+    // Move Gain AND Rate off 64 first. The chord must not touch or emit either.
     check(walk_to(m, xboxdj::D1_GAIN), "walk to Gain D1");
     GamepadInput g;
     g.righty = -1.0f;
     run_col(m, g, 10);
     const int gain1 = m.knob_value(0, 1);
     check(gain1 != 64, "Gain D1 moved off 64 before chord reset");
+    check(walk_to(m, xboxdj::D1_RATE), "walk to Rate D1");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 10);
+    const int rate1 = m.knob_value(0, 10);
+    check(rate1 != 64, "Rate D1 moved off 64 before chord reset");
     check(walk_to(m, xboxdj::D1_EQ_HIGH), "walk to HiEq D1");
     g = GamepadInput{};
     g.righty = -1.0f;
@@ -602,30 +609,33 @@ static void test_bumper_chord_reset() {
     g.righty = 1.0f;
     run_col(m, g, 10); // vol down
     check(m.knob_value(0, 2) != 64 && m.knob_value(0, 7) != 100 &&
-              m.knob_value(0, 1) == gain1,
-          "deck 1 knobs moved off defaults, Gain unchanged by the walk");
+              m.knob_value(0, 1) == gain1 && m.knob_value(0, 10) == rate1,
+          "deck 1 knobs moved off defaults, Gain & Rate unchanged by the walk");
     // LB+RB chord: held bumpers alone never mirror-jump.
     g = GamepadInput{}; // stick centered: the reset must not be re-twisted
     g.lb = true;
     g.rb = true;
     run_col(m, g, 1);
     check(m.focused() == xboxdj::D1_VOL, "LB+RB chord held: no mirror jump on press");
-    // +R3 rising edge: reset the 6 deck knobs, leave Gain, force-emit, RESET D1.
+    // +R3 rising edge: reset the 5 deck knobs, leave Gain & Rate, pulse syncOff (65), RESET D1.
     g.r3 = true;
     auto evs = run_col(m, g, 2); // frame 1: chord reset; frame 2: held, silent
     check(m.knob_value(0, 2) == 64 && m.knob_value(0, 3) == 64 &&
               m.knob_value(0, 4) == 64 && m.knob_value(0, 5) == 64 &&
-              m.knob_value(0, 10) == 64 && m.knob_value(0, 7) == 100 &&
-              m.knob_value(0, 1) == gain1,
-          "LB+RB+R3 resets 6 deck 1 knobs (Vol = 100) and leaves Gain");
-    check(cc_values(evs, 0, 1).empty() && cc_values(evs, 0, 2).size() == 1 &&
-              cc_values(evs, 0, 3).size() == 1 && cc_values(evs, 0, 4).size() == 1 &&
-              cc_values(evs, 0, 5).size() == 1 && cc_values(evs, 0, 10).size() == 1 &&
+              m.knob_value(0, 7) == 100 &&
+              m.knob_value(0, 1) == gain1 && m.knob_value(0, 10) == rate1,
+          "LB+RB+R3 resets 5 deck 1 knobs (Vol = 100) and leaves Gain & Rate");
+    check(cc_values(evs, 0, 1).empty() && cc_values(evs, 0, 10).empty() &&
+              cc_values(evs, 0, 2).size() == 1 && cc_values(evs, 0, 3).size() == 1 &&
+              cc_values(evs, 0, 4).size() == 1 && cc_values(evs, 0, 5).size() == 1 &&
               cc_values(evs, 0, 7).size() == 1,
-          "chord reset force-emits the 6 CCs and does not emit Gain");
+          "chord reset force-emits the 5 CCs and does not emit Gain or Rate");
     check(!cc_values(evs, 0, 2).empty() && cc_values(evs, 0, 2).front() == 64 &&
               cc_values(evs, 0, 7).front() == 100,
           "chord reset CC values: knobs 64, Vol 100");
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 65) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 0, 65) == 1,
+          "chord reset pulses syncOff (ch0 note 65)");
     check(m.last_event() == "RESET D1", "RESET D1 event recorded");
     // Chord latch: releasing either bumper never mirror-jumps. RB release on
     // deck 1 would normally mirror to Vol D2 — it must stay put.
@@ -646,7 +656,7 @@ static void test_bumper_chord_reset() {
     g = GamepadInput{};
     run_col(m, g, 1);
     check(m.focused() == xboxdj::D1_CUE, "mirror taps work again after chord release");
-    // Deck 2: chord resets ch1 knobs and leaves Gain; single-node R3 is skipped.
+    // Deck 2: chord resets ch1 knobs, leaves Gain & Rate, pulses syncOff; single-node R3 is skipped.
     ensure_deck(m, 2);
     check(walk_to(m, xboxdj::D2_GAIN), "walk to Gain D2");
     g = GamepadInput{};
@@ -654,11 +664,17 @@ static void test_bumper_chord_reset() {
     run_col(m, g, 10);
     const int gain2 = m.knob_value(1, 1);
     check(gain2 != 64, "Gain D2 moved off 64 before chord reset");
+    check(walk_to(m, xboxdj::D2_RATE), "walk to Rate D2");
+    g = GamepadInput{};
+    g.righty = -1.0f;
+    run_col(m, g, 10);
+    const int rate2 = m.knob_value(1, 10);
+    check(rate2 != 64, "Rate D2 moved off 64 before chord reset");
     check(walk_to(m, xboxdj::D2_EQ_HIGH), "walk to HiEq D2");
     g = GamepadInput{};
     g.righty = -1.0f;
     run_col(m, g, 10);
-    check(m.knob_value(1, 2) != 64 && m.knob_value(1, 1) == gain2,
+    check(m.knob_value(1, 2) != 64 && m.knob_value(1, 1) == gain2 && m.knob_value(1, 10) == rate2,
           "deck 2 knob moved off default");
     g = GamepadInput{}; // stick centered: the reset must not be re-twisted
     g.lb = true;
@@ -667,9 +683,13 @@ static void test_bumper_chord_reset() {
     g.r3 = true;
     evs = run_col(m, g, 2);
     check(m.knob_value(1, 2) == 64 && m.knob_value(1, 7) == 100 &&
-              m.knob_value(1, 10) == 64 && m.knob_value(1, 1) == gain2,
-          "LB+RB+R3 resets deck 2 knobs and leaves Gain");
-    check(cc_values(evs, 1, 1).empty(), "deck 2 chord reset does not emit Gain");
+              m.knob_value(1, 10) == rate2 && m.knob_value(1, 1) == gain2,
+          "LB+RB+R3 resets deck 2 knobs and leaves Gain & Rate");
+    check(cc_values(evs, 1, 1).empty() && cc_values(evs, 1, 10).empty(),
+          "deck 2 chord reset does not emit Gain or Rate");
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 65) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 1, 65) == 1,
+          "deck 2 chord reset pulses syncOff (ch1 note 65)");
     check(m.last_event() == "RESET D2", "RESET D2 event recorded");
     // Focused D2_EQ_HIGH would double-emit CC 2 if single-node R3 also fired.
     check(cc_values(evs, 1, 2).size() == 1, "chord frame skips single-node R3 emit");
@@ -1534,8 +1554,118 @@ static void test_v34() {
     check(xboxdj::kNodeCount == 45, "v3.6 has 45 nodes");
 }
 
+// v3.7: LB+RB+RightStick dual-volume lever swap (3x rate) and X+B/X+A drop-cut combos.
+static void test_v37() {
+    Mapper m;
+    // Focus a non-volume knob (HiEq D1) and verify LB+RB+RStick does NOT turn it,
+    // freezes Left Stick nav & X-loop sizing, and drives D1_VOL/D2_VOL oppositely.
+    check(walk_to(m, xboxdj::D1_EQ_HIGH), "v37 walk to HiEq D1");
+    const int hi0 = m.knob_value(0, 2);
+    const int d1_0 = m.knob_value(0, 7); // 100
+    const int d2_0 = m.knob_value(1, 7); // 100
+    // 1. Horizontal right: D2_VOL rises, D1_VOL drops at 3x rate (~9.5 units/frame).
+    GamepadInput g;
+    g.lb = true;
+    g.rb = true;
+    g.rightx = 1.0f;
+    g.leftx = -1.0f; // must be frozen
+    auto evs = run_col(m, g, 3);
+    check(m.vol_swap_active(), "vol_swap_active() true while LB+RB held");
+    check(m.focused() == xboxdj::D1_EQ_HIGH, "LB+RB freezes Left Stick nav");
+    check(m.knob_value(0, 2) == hi0 && cc_values(evs, 0, 2).empty(),
+          "LB+RB does not turn focused HiEq knob");
+    const int d1_h = m.knob_value(0, 7);
+    const int d2_h = m.knob_value(1, 7);
+    // 3 frames * 0.025 * 127 * 3 = 28.575 units: D1 drops ~29, D2 clamps at 127.
+    check(d1_h < d1_0 - 20 && d2_h == 127 && d2_h > d2_0 &&
+              !cc_values(evs, 0, 7).empty() && !cc_values(evs, 1, 7).empty(),
+          "LB+RB+RightStick right lowers D1_VOL (3x rate) and raises D2_VOL");
+    // 2. Vertical up while active deck 1: raises D1_VOL, lowers D2_VOL.
+    g = GamepadInput{};
+    g.lb = true;
+    g.rb = true;
+    g.righty = -1.0f;
+    g.x = true;
+    g.lefty = -1.0f; // X loop size must also stay frozen during LB+RB
+    evs = run_col(m, g, 4);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 48) == 0,
+          "LB+RB freezes X loop sizing");
+    check(m.knob_value(0, 7) > d1_h && m.knob_value(1, 7) < d2_h,
+          "LB+RB+RightStick up raises active deck (D1) Vol and lowers D2 Vol");
+    // Vertical up while active deck 2: raises D2_VOL, lowers D1_VOL.
+    g = GamepadInput{};
+    run_col(m, g, 1); // release bumpers (chord suppresses mirror)
+    check(!m.vol_swap_active(), "vol_swap_active() false after bumper release");
+    check(m.focused() == xboxdj::D1_EQ_HIGH, "LB+RB release suppresses mirror jump");
+    ensure_deck(m, 2);
+    const int d1_pre2 = m.knob_value(0, 7);
+    const int d2_pre2 = m.knob_value(1, 7);
+    g = GamepadInput{};
+    g.lb = true;
+    g.rb = true;
+    g.righty = -1.0f;
+    run_col(m, g, 3);
+    check(m.knob_value(1, 7) > d2_pre2 && m.knob_value(0, 7) < d1_pre2,
+          "LB+RB+RightStick up on deck 2 raises D2 Vol and lowers D1 Vol");
+    g = GamepadInput{};
+    run_col(m, g, 1);
+
+    // 3. X+B Drop Cut -> Play other deck (from Deck 1 to Deck 2).
+    check(walk_to(m, xboxdj::D1_VOL), "v37 walk to Vol D1");
+    // Move crossfader off 64 so drop_cut must center it.
+    g = GamepadInput{};
+    g.lt = 1.0f;
+    run_col(m, g, 5);
+    check(m.knob_value(2, 8) != 64, "crossfader moved off center before drop cut");
+    g = GamepadInput{};
+    g.x = true;
+    run_col(m, g, 1);
+    g.b = true;
+    evs = run_col(m, g, 2);
+    check(m.knob_value(0, 7) == 0 && m.knob_value(1, 7) == 100 && m.knob_value(2, 8) == 64,
+          "X+B sets D1_VOL=0, D2_VOL=100, crossfader=64");
+    check(cc_values(evs, 0, 7).size() == 1 && cc_values(evs, 0, 7).front() == 0 &&
+              cc_values(evs, 1, 7).size() == 1 && cc_values(evs, 1, 7).front() == 100 &&
+              cc_values(evs, 2, 8).size() == 1 && cc_values(evs, 2, 8).front() == 64,
+          "X+B emits CC7 swap and CC8=64");
+    check(count_note(evs, MidiEvent::Type::NoteOn, 1, 66) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 1, 66) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 0, 46) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 46) == 0,
+          "X+B pulses ch1 note 66 (dropCutPlay) and suppresses beatloop");
+    check(m.focused() == xboxdj::D2_VOL && m.active_deck() == 2 &&
+              m.last_event() == "DROP->D2",
+          "X+B mirrors focus to D2_VOL, active_deck=2, DROP->D2");
+    g = GamepadInput{};
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 0,
+          "X release after X+B suppresses Track Load (note 44)");
+
+    // 4. X+A Drop Cut -> Hotcue 1 + Play other deck (from Deck 2 to Deck 1).
+    g = GamepadInput{};
+    g.x = true;
+    run_col(m, g, 1);
+    g.a = true;
+    evs = run_col(m, g, 2);
+    check(m.knob_value(1, 7) == 0 && m.knob_value(0, 7) == 100 && m.knob_value(2, 8) == 64,
+          "X+A sets D2_VOL=0, D1_VOL=100, crossfader=64");
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 67) == 1 &&
+              count_note(evs, MidiEvent::Type::NoteOff, 0, 67) == 1 &&
+              !m.button_active(),
+          "X+A pulses ch0 note 67 (dropCutHotcue1) and does not hold A");
+    check(m.focused() == xboxdj::D1_VOL && m.active_deck() == 1 &&
+              m.last_event() == "DROP HC1 D1",
+          "X+A mirrors focus to D1_VOL, active_deck=1, DROP HC1 D1");
+    g = GamepadInput{};
+    evs = run_col(m, g, 1);
+    check(count_note(evs, MidiEvent::Type::NoteOn, 0, 44) == 0 &&
+              count_note(evs, MidiEvent::Type::NoteOn, 1, 44) == 0,
+          "X release after X+A suppresses Track Load (note 44)");
+}
+
 int main() {
-    std::printf("Spatial Console v3.6 mapper tests\n");
+    std::printf("Spatial Console v3.7 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -1552,6 +1682,7 @@ int main() {
     test_r3_hotcue_clear();
     test_a_activate();
     test_v34();
+    test_v37();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

@@ -1,4 +1,4 @@
-// Spatial Console v3.6 self-test: every rule and all 45 graph nodes, driven by
+// Spatial Console v3.7 self-test: every rule and all 45 graph nodes, driven by
 // deterministic synthetic input onto the real ALSA port "Xbox DJ MIDI".
 #include "mapper.hpp"
 #include "midi_out.hpp"
@@ -89,7 +89,7 @@ std::optional<PathStep> bfs_path(xboxdj::NodeId from,
 } // namespace
 
 int run_self_test(int delay_ms, int wait_subscriber_ms) {
-    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.6) ===\n");
+    std::printf("=== xbox-dj-midi self-test (Spatial Console v3.7) ===\n");
 
     xboxdj::MidiOut midi;
     std::string err;
@@ -742,7 +742,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 " event=" + mapper.last_event());
     }
 
-    // --- P7c: LB+RB+R3 resets 6 knobs and leaves Gain (CC 1) untouched ---
+    // --- P7c: LB+RB+R3 resets 5 knobs, pulses syncOff (65), leaves Gain & Rate ---
     {
         ensure_deck(1);
         walk_to(xboxdj::D1_GAIN);
@@ -751,6 +751,12 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         run(g, 8);
         idle(1);
         const int gain = mapper.knob_value(0, 1);
+        walk_to(xboxdj::D1_RATE);
+        g = xboxdj::GamepadInput{};
+        g.righty = -1.0f;
+        run(g, 8);
+        idle(1);
+        const int rate = mapper.knob_value(0, 10);
         walk_to(xboxdj::D1_VOL);
         g = xboxdj::GamepadInput{};
         g.righty = 1.0f; // Vol down off its default
@@ -778,23 +784,30 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 ++cc7;
                 if (e.data2 == 100) cc7_100 = true;
             }
-        int cc1 = 0;
-        for (const auto& e : w)
-            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 &&
-                e.data1 == 1)
+        int cc1 = 0, cc10 = 0;
+        for (const auto& e : w) {
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 && e.data1 == 1)
                 ++cc1;
-        const bool six = mapper.knob_value(0, 2) == 64 && mapper.knob_value(0, 3) == 64 &&
-                         mapper.knob_value(0, 4) == 64 && mapper.knob_value(0, 5) == 64 &&
-                         mapper.knob_value(0, 10) == 64 && mapper.knob_value(0, 7) == 100 &&
-                         mapper.knob_value(0, 1) == gain && gain != 64;
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 && e.data1 == 10)
+                ++cc10;
+        }
+        const bool sync_off = count_note(w, xboxdj::MidiEvent::Type::NoteOn, 0, 65) == 1 &&
+                              count_note(w, xboxdj::MidiEvent::Type::NoteOff, 0, 65) == 1;
+        const bool five = mapper.knob_value(0, 2) == 64 && mapper.knob_value(0, 3) == 64 &&
+                          mapper.knob_value(0, 4) == 64 && mapper.knob_value(0, 5) == 64 &&
+                          mapper.knob_value(0, 7) == 100 &&
+                          mapper.knob_value(0, 1) == gain && gain != 64 &&
+                          mapper.knob_value(0, 10) == rate && rate != 64;
         add("P7c LB+RB+R3 Ultimate Reset D1",
-            "6 knobs reset, Gain kept, no CC1, RESET D1",
-            lowered < 100 && six && cc7 == 1 && cc7_100 && cc1 == 0 &&
-                mapper.last_event() == "RESET D1" &&
+            "5 knobs reset, Gain+Rate kept, syncOff 65, RESET D1",
+            lowered < 100 && five && cc7 == 1 && cc7_100 && cc1 == 0 && cc10 == 0 &&
+                sync_off && mapper.last_event() == "RESET D1" &&
                 mapper.focused() == xboxdj::D1_VOL && mapper.active_deck() == 1,
             "lowered=" + std::to_string(lowered) + " gain=" + std::to_string(gain) +
-                " cc1=" + std::to_string(cc1) + " cc7=" + std::to_string(cc7) +
-                " event=" + mapper.last_event() + " focused=" + label_of(mapper.focused()));
+                " rate=" + std::to_string(rate) + " cc1=" + std::to_string(cc1) +
+                " cc10=" + std::to_string(cc10) + " cc7=" + std::to_string(cc7) +
+                " syncOff=" + std::to_string(sync_off) +
+                " event=" + mapper.last_event());
     }
 
     // --- P8: LT / RT always-on crossfader, shared with the CROSSFADER node ---
@@ -926,12 +939,12 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         }
         // 19 knob CCs. Scratch CC 11 is emitted only in P13, after this total.
         // Notes: ch0 = 8 node buttons + Load 44 + Loop 46 + loop-size 48/49 +
-        // Start 50 + hotcue-clear 51..54 + hotcue 57..60 + clear 61..64 = 25.
+        // Start 50 + hotcue-clear 51..54 + hotcue 57..60 + clear 61..64 + syncOff 65 = 26.
         // ch1 = 8 node buttons + Loop 46 + loop-size 48/49 + Start 50 +
         // hotcue-clear 51..54 + hotcue 57..60 + clear 61..64 = 24.
-        // Library 44/45 on ch2 = 2. 25 + 24 + 2 = 51 unique (ch, note) pairs.
-        add("P12 unique MIDI pairs", "19 CC pairs, 51 note pairs",
-        cc_pairs.size() == 19 && note_pairs.size() == 51,
+        // Library 44/45 on ch2 = 2. 26 + 24 + 2 = 52 unique (ch, note) pairs.
+        add("P12 unique MIDI pairs", "19 CC pairs, 52 note pairs",
+        cc_pairs.size() == 19 && note_pairs.size() == 52,
             "cc=" + std::to_string(cc_pairs.size()) + " notes=" +
                 std::to_string(note_pairs.size()));
         add("P12 graph walks intact", "every BFS step landed exactly", walk_ok,
@@ -1156,6 +1169,114 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         add("P13 L3 rising edge", "jump to Hc1 D1",
             mapper.focused() == xboxdj::D1_HC1 && mapper.scratch_deck() == 0,
             std::string(label_of(mapper.focused())));
+        idle(1);
+
+        // --- v3.7: Vol Swap, Drop Cut Play (D2 & D1), Drop Cut HC1 (D1 & D2), D2 syncOff ---
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        const int vs_d1 = mapper.knob_value(0, 7);
+        const int vs_d2 = mapper.knob_value(1, 7);
+        // Move toward whichever deck has lower volume so both faders move and emit CC 7.
+        const float rx = (vs_d2 > vs_d1) ? -1.0f : 1.0f;
+        g.rightx = rx;
+        mark = all.size();
+        run(g, 2);
+        auto wvs = window(mark);
+        bool vs_cc0 = false, vs_cc1 = false;
+        for (const auto& e : wvs) {
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 && e.data1 == 7)
+                vs_cc0 = true;
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 && e.data1 == 7)
+                vs_cc1 = true;
+        }
+        const bool moved_opp = (rx > 0)
+            ? (mapper.knob_value(0, 7) < vs_d1 && mapper.knob_value(1, 7) > vs_d2)
+            : (mapper.knob_value(0, 7) > vs_d1 && mapper.knob_value(1, 7) < vs_d2);
+        const bool vs_ok = mapper.vol_swap_active() && moved_opp && vs_cc0 && vs_cc1;
+        add("P13 v3.7 LB+RB+RStick Vol Swap", "opposite D1/D2 VOL move, vol_swap active",
+            vs_ok, "d1=" + std::to_string(vs_d1) + "->" + std::to_string(mapper.knob_value(0, 7)) +
+                " d2=" + std::to_string(vs_d2) + "->" + std::to_string(mapper.knob_value(1, 7)));
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        // X+B from D1 -> Drop Cut Play D2 (ch1 note 66)
+        ensure_deck(1);
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run(g, 1);
+        g.b = true;
+        mark = all.size();
+        run(g, 1);
+        auto wd1 = window(mark);
+        add("P13 v3.7 X+B Drop Cut -> D2 Play", "ch1 note 66, D1=0, D2=100, xf=64",
+            count_note(wd1, xboxdj::MidiEvent::Type::NoteOn, 1, 66) == 1 &&
+                mapper.knob_value(0, 7) == 0 && mapper.knob_value(1, 7) == 100 &&
+                mapper.knob_value(2, 8) == 64 && mapper.active_deck() == 2,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        // LB+RB+R3 on Deck 2 -> ch1 note 65 syncOff (covers ch1 XML binding)
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        run(g, 1);
+        g.r3 = true;
+        mark = all.size();
+        run(g, 1);
+        add("P13 v3.7 Reset D2 syncOff", "ch1 note 65",
+            count_note(window(mark), xboxdj::MidiEvent::Type::NoteOn, 1, 65) == 1,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        // X+A from D2 -> Drop Cut HC1 D1 (ch0 note 67)
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run(g, 1);
+        g.a = true;
+        mark = all.size();
+        run(g, 1);
+        auto wd2 = window(mark);
+        add("P13 v3.7 X+A Drop Cut -> D1 HC1", "ch0 note 67, D2=0, D1=100, xf=64",
+            count_note(wd2, xboxdj::MidiEvent::Type::NoteOn, 0, 67) == 1 &&
+                mapper.knob_value(1, 7) == 0 && mapper.knob_value(0, 7) == 100 &&
+                mapper.active_deck() == 1,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        // X+B from D2 -> Drop Cut Play D1 (ch0 note 66)
+        ensure_deck(2);
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run(g, 1);
+        g.b = true;
+        mark = all.size();
+        run(g, 1);
+        auto wd3 = window(mark);
+        add("P13 v3.7 X+B Drop Cut -> D1 Play", "ch0 note 66, D2=0, D1=100, active=1",
+            count_note(wd3, xboxdj::MidiEvent::Type::NoteOn, 0, 66) == 1 &&
+                mapper.active_deck() == 1,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+
+        // X+A from D1 -> Drop Cut HC1 D2 (ch1 note 67)
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run(g, 1);
+        g.a = true;
+        mark = all.size();
+        run(g, 1);
+        auto wd4 = window(mark);
+        add("P13 v3.7 X+A Drop Cut -> D2 HC1", "ch1 note 67, D1=0, D2=100, active=2",
+            count_note(wd4, xboxdj::MidiEvent::Type::NoteOn, 1, 67) == 1 &&
+                mapper.active_deck() == 2,
+            mapper.last_event());
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
     }
 
     // ---- Report ----

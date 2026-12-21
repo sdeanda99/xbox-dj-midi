@@ -123,6 +123,9 @@ struct HudState {
     int lib_deck = 1;  // deck the picker will load
     int scratch = 0;   // bit 0 = deck 1, bit 1 = deck 2
     int ovr_deck = 0;  // 1 = LB, 2 = RB, 0 = none
+    bool vol_swap = false; // LB+RB dual-volume lever swap
+    int d1_vol = 100;
+    int d2_vol = 100;
 };
 
 HudState g_state;
@@ -184,6 +187,9 @@ void parse_state(const char* json) {
     g_state.lib_deck = json_int(json, "lib_deck", g_state.deck == 2 ? 2 : 1);
     g_state.scratch = json_int(json, "scratch", 0);
     g_state.ovr_deck = json_int(json, "ovr_deck", 0);
+    g_state.vol_swap = json_bool(json, "vol_swap");
+    g_state.d1_vol = json_int(json, "d1_vol", g_state.d1_vol);
+    g_state.d2_vol = json_int(json, "d2_vol", g_state.d2_vol);
 }
 
 // ---------------------------------------------------------------------------
@@ -830,6 +836,22 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s) {
             "  B: Loop  Y: Sync  M2: Play  M1: PFL  Up/Dn/Bk/St: HC1-4";
         draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0, g_hypr.win_w, text.c_str(), kGold);
     }
+    if (s.vol_swap) {
+        auto hl = [&](const char* id, Rgb col) {
+            const auto kit = g_layout.find(id);
+            if (kit == g_layout.end()) return;
+            double kx = 0, ky = 0;
+            box_pos(kit->second, kx, ky);
+            draw_highlight(cr, kx, ky, kit->second.w, kit->second.h, col, kBorderPx);
+        };
+        hl("D1_VOL", kCyan);
+        hl("D2_VOL", kOrange);
+        char text[160];
+        std::snprintf(text, sizeof(text),
+                      "VOL SWAP  D1 %d%% <-> D2 %d%%   |   RStick: Swap Faders   |   R3: Deck Reset (keeps Gain & Rate)",
+                      s.d1_vol, s.d2_vol);
+        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0, g_hypr.win_w, text, kGold);
+    }
 }
 
 // Two-row combo bar docked on the bottom edge of the Mixxx window.
@@ -840,8 +862,9 @@ void draw_cheat_sheet(cairo_t* cr, const HudState&) {
     if (g_hypr.win_w < 64.0 || g_hypr.win_h < 48.0) return;
 
     const char* text =
-        "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  Loop: B  Size: Hold X+LStick  |  Deck Reset(no Gain): LB+RB+R3\n"
-        "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  Start: Lib (Stick + A Enter/Load + B Back)  LB/RB(tap): Mirror  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2";
+        "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  DropCut: X+B(Play)/X+A(HC1)  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  VolSwap: LB+RB+RStick\n"
+        "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2\n"
+        "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Lib (Stick + A Enter/Load + B Back)  |  LB/RB(tap): Mirror";
 
     const double avail = std::max(40.0, g_hypr.win_w - 16.0);
     PangoLayout* layout = pango_cairo_create_layout(cr);
@@ -908,11 +931,11 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
     box_pos(it->second, bx, by);
     draw_highlight(cr, bx, by, it->second.w, it->second.h, col, kBorderPx);
 
-    // RESET D1/D2: EQ, filter, rate, and volume light up gold. Gain stays dark.
+    // RESET D1/D2: EQ, filter, volume, and sync light up gold. Gain & Rate stay dark.
     if (rst) {
         static const char* kDeckKnobs[2][6] = {
-            {"D1_RATE", "D1_EQ_HIGH", "D1_EQ_MID", "D1_EQ_LOW", "D1_FILTER", "D1_VOL"},
-            {"D2_RATE", "D2_EQ_HIGH", "D2_EQ_MID", "D2_EQ_LOW", "D2_FILTER", "D2_VOL"},
+            {"D1_EQ_HIGH", "D1_EQ_MID", "D1_EQ_LOW", "D1_FILTER", "D1_VOL", "D1_SYNC"},
+            {"D2_EQ_HIGH", "D2_EQ_MID", "D2_EQ_LOW", "D2_FILTER", "D2_VOL", "D2_SYNC"},
         };
         const int deck = s.event[7] == '2' ? 1 : 0;
         for (const char* kid : kDeckKnobs[deck]) {

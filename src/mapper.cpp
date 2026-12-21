@@ -8,7 +8,7 @@
 #include <sstream>
 namespace xboxdj {
 // ---------------------------------------------------------------------------
-// Spatial Console v3.6: 45-node explicit neighbor graph (Mixxx LateNight
+// Spatial Console v3.7: 45-node explicit neighbor graph (Mixxx LateNight
 // layout). Fields: {id, deck, knob, channel, cc, note, def, horizontal,
 // up, down, left, right, mirror, label}. kNodeNone = boundary.
 // ---------------------------------------------------------------------------
@@ -134,6 +134,7 @@ void Mapper::reset() {
     bumper_chord_ = false;
     lb_used_ = false;
     rb_used_ = false;
+    vol_swap_active_ = false;
     library_stage_ = LibraryStage::Off;
     library_deck_ = 1;
     b_swallowed_ = false;
@@ -274,9 +275,9 @@ void Mapper::end_scratch(std::vector<MidiEvent>& out) {
 
 void Mapper::ultimate_reset(std::vector<MidiEvent>& out) {
     const int ch = active_deck_ - 1; // 0 = Deck 1, 1 = Deck 2
-    // {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, RATE, VOL. Gain (CC 1) stays.
-    static constexpr int kDeckKnobs[6][2] = {
-        {2, 64}, {3, 64}, {4, 64}, {5, 64}, {10, 64}, {7, 100}};
+    // {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, VOL. Gain (CC 1) & Rate (CC 10) stay.
+    static constexpr int kDeckKnobs[5][2] = {
+        {2, 64}, {3, 64}, {4, 64}, {5, 64}, {7, 100}};
     for (const auto& kd : kDeckKnobs) {
         KnobState& k = knobs_[knob_idx(ch, kd[0])];
         k.value = kd[1];
@@ -286,7 +287,49 @@ void Mapper::ultimate_reset(std::vector<MidiEvent>& out) {
                                  static_cast<std::uint8_t>(kd[0]),
                                  static_cast<std::uint8_t>(kd[1])});
     }
+    // Turn off Sync (note 65 / 0x41) without resetting Rate/tempo.
+    pulse_note(out, ch, 65);
     record_event(active_deck_ == 2 ? "RESET D2" : "RESET D1");
+}
+
+void Mapper::drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1) {
+    const int from_deck = x_deck_;
+    const int to_deck = (from_deck == 1) ? 2 : 1;
+    const int from_ch = from_deck - 1;
+    const int to_ch = to_deck - 1;
+    x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
+
+    // Cut outgoing deck volume (CC 7 -> 0).
+    KnobState& kf = knobs_[knob_idx(from_ch, 7)];
+    kf.value = 0.0;
+    kf.sent = 0;
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(from_ch), 7, 0});
+
+    // Raise incoming deck volume (CC 7 -> 100).
+    KnobState& kt = knobs_[knob_idx(to_ch, 7)];
+    kt.value = 100.0;
+    kt.sent = 100;
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(to_ch), 7, 100});
+
+    // Center Crossfader (ch 2, CC 8 -> 64).
+    KnobState& kx = knobs_[knob_idx(2, 8)];
+    kx.value = 64.0;
+    kx.sent = 64;
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange, 2, 8, 64});
+
+    // Trigger incoming deck drop-cut action (0x42 play / 0x43 hotcue1 + play).
+    pulse_note(out, to_ch, use_hotcue1 ? 67 : 66);
+
+    // Switch focus (and active_deck_) to the incoming deck.
+    if (kNodes[focused_].deck == from_deck && kNodes[focused_].mirror != kNodeNone)
+        set_focused(kNodes[focused_].mirror);
+    else
+        set_focused(to_deck == 2 ? D2_VOL : D1_VOL);
+
+    record_event(use_hotcue1 ? (to_deck == 2 ? "DROP HC1 D2" : "DROP HC1 D1")
+                             : (to_deck == 2 ? "DROP->D2" : "DROP->D1"));
 }
 
 void Mapper::quick_r3(std::vector<MidiEvent>& out) {
@@ -380,6 +423,7 @@ constexpr double kScratchEngageRadius = 0.45;
 constexpr double kScratchReleaseRadius = 0.35;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kScratchTicksPerRad = 128.0 / (2.0 * kPi);
+constexpr double kVolSwapMult = 3.0;
 } // namespace
 
 void Mapper::apply_circular_scratch(const GamepadInput& in, int ovr,
@@ -523,6 +567,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     if (!in.lb && !in.rb) bumper_chord_ = false;
 
     const int ovr = (in.lb && !in.rb) ? 1 : (in.rb && !in.lb) ? 2 : 0;
+    const bool vol_swap_gate = in.lb && in.rb && !library_mode();
+    vol_swap_active_ = vol_swap_gate;
 
     // ---- X: tap = Load on release; hold = loop-size mode (Left Stick only) ----
     // Processed BEFORE the left-stick block so the press frame already gates it.
@@ -565,6 +611,11 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     }
     if (scratch_gate) {
         // Both sticks belong to the scratch gate. Navigation stays frozen.
+    } else if (vol_swap_gate) {
+        // Dual-volume lever swap freezes Left Stick navigation and X-loop sizing.
+        reset_nav();
+        loop_sign_ = 0;
+        loop_timer_ms_ = 0;
     } else if (x_held_ && !(library_mode() && ovr == 0)) {
         const int sign = in.lefty < -cfg_.nav_threshold ? -1
                          : in.lefty > cfg_.nav_threshold ? +1
@@ -621,8 +672,29 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         }
     }
 
-    // ---- Right stick: focused knob. Frozen by the scratch gate and Library. ----
-    if (!scratch_gate && !library_mode()) {
+    // ---- Right stick: dual-volume lever swap (LB+RB), or focused knob. ----
+    // Frozen by the scratch gate and Library.
+    if (vol_swap_gate) {
+        double delta_d1 = 0.0;
+        double delta_d2 = 0.0;
+        if (std::fabs(in.rightx) >= std::fabs(in.righty)) {
+            const double d = shape_stick(in.rightx);
+            delta_d2 = d * step * kVolSwapMult;
+            delta_d1 = -delta_d2;
+        } else {
+            const double d = shape_stick(-in.righty);
+            delta_d1 = (active_deck_ == 1 ? d : -d) * step * kVolSwapMult;
+            delta_d2 = -delta_d1;
+        }
+        if (delta_d1 != 0.0 || delta_d2 != 0.0) {
+            KnobState& k1 = knobs_[knob_idx(0, 7)];
+            KnobState& k2 = knobs_[knob_idx(1, 7)];
+            k1.value = std::clamp(k1.value + delta_d1, 0.0, 127.0);
+            k2.value = std::clamp(k2.value + delta_d2, 0.0, 127.0);
+            emit_cc(out, 0, 7, static_cast<int>(std::lround(k1.value)), k1.sent);
+            emit_cc(out, 1, 7, static_cast<int>(std::lround(k2.value)), k2.sent);
+        }
+    } else if (!scratch_gate && !library_mode()) {
         const Node& n = kNodes[focused_];
         if (n.knob) {
             double d;
@@ -666,6 +738,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
                 library_stage_ = LibraryStage::Off;
                 reset_nav();
             }
+        } else if (x_held_) {
+            drop_cut(out, true);
         } else {
             const Node& n = kNodes[focused_];
             if (n.knob) hold_a_ = Hold{};
@@ -707,6 +781,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
                 library_stage_ = LibraryStage::Off;
                 reset_nav();
             }
+            b_swallowed_ = true;
+        } else if (x_held_) {
+            drop_cut(out, false);
             b_swallowed_ = true;
         } else {
             update_hold(hold_b_, true, active_deck_ - 1, 46, out);

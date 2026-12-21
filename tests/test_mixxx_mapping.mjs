@@ -1,10 +1,11 @@
 // Closed-loop validation: Xbox DJ MIDI XML mapping + JS handlers vs captured
 // live ALSA MIDI events (from `aseqdump -p "Xbox DJ MIDI:Xbox DJ MIDI"`).
 //
-// Spatial Console v3.6: 104 bindings (cue + hotcue1..8 dual-bound to NoteOn AND
+// Spatial Console v3.7: 110 bindings (cue + hotcue1..8 dual-bound to NoteOn AND
 // NoteOff; loop double/halve 0x30/0x31; Start/Rew 0x32; hotcue clear
 // 0x33..0x36 and 0x3D..0x40; cue-play latch 0x37; scratch touch 0x38
 // NoteOn+NoteOff; scratch tick CC 0x0B; hotcue 5..8 notes 0x39..0x3C;
+// syncOff 0x41; dropCutPlay 0x42; dropCutHotcue1 0x43;
 // library focus prev/next 0x2E/0x2F; library focus tracks/sidebar, enter,
 // move left/right 0x30..0x34) across ch1/ch2/ch3.
 //
@@ -54,7 +55,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("104 <control> entries", controls.length === 104, `found ${controls.length}`);
+check("110 <control> entries", controls.length === 110, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -62,11 +63,11 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-// Per deck: 9 press notes (incl. cue-play 0x37) + 8 hotcue-clear notes +
-// 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch) + 8 CCs = 45.
-// Library: 4 legacy rows + 5 v3.6 rows = 9. Master: 5. 45*2 + 9 + 5 = 104.
+// Per deck: 12 press notes (incl. cue-play 0x37, syncOff 0x41, dropCut 0x42/0x43)
+// + 8 hotcue-clear notes + 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch)
+// + 8 CCs = 48. Library: 4 legacy rows + 5 v3.6 rows = 9. Master: 5. 48*2 + 9 + 5 = 110.
 const deckRows = (g, sOn, sOff, sCc) => [
-    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37"].map((m) => [g, sOn, m]),
+    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37", "0x41", "0x42", "0x43"].map((m) => [g, sOn, m]),
     ...["0x33", "0x34", "0x35", "0x36", "0x3D", "0x3E", "0x3F", "0x40"].map((m) => [g, sOn, m]),
     ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38", "0x39", "0x3A", "0x3B", "0x3C"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
     ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B"].map((m) => [g, sCc, m]),
@@ -84,7 +85,7 @@ const EXPECTED = [
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.6 spec exactly (104 rows)",
+check("routing table matches v3.7 spec exactly (110 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -121,7 +122,7 @@ check("routing table matches v3.6 spec exactly (104 rows)",
 // ------------------------------------------------------------------- VM ----
 const jsSrc = fs.readFileSync(JS_PATH, "utf8");
 const calls = [];
-const engineState = { loop_enabled: 0 };
+const engineState = { loop_enabled: 0, hotcue_1_enabled: 0 };
 const engine = {
     getValue: (group, key) => { calls.push({ fn: "getValue", args: [group, key] }); return engineState[key] ?? 0; },
     setValue: (group, key, value) => { calls.push({ fn: "setValue", args: [group, key, value] }); },
@@ -137,7 +138,8 @@ const sandbox = { engine, script };
 vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
-const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "hotcue4",
+const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCutHotcue1",
+    "hotcue1", "hotcue2", "hotcue3", "hotcue4",
     "hotcue5", "hotcue6", "hotcue7", "hotcue8",
     "hotcue1Clear", "hotcue2Clear", "hotcue3Clear", "hotcue4Clear",
     "hotcue5Clear", "hotcue6Clear", "hotcue7Clear", "hotcue8Clear",
@@ -147,7 +149,7 @@ const HANDLERS = ["playPause", "cue", "sync", "hotcue1", "hotcue2", "hotcue3", "
     "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext",
     "libraryFocusTracks", "libraryFocusSidebar", "libraryEnter",
     "libraryMoveLeft", "libraryMoveRight"];
-check("var XboxDJ defined with all 49 handlers",
+check("var XboxDJ defined with all 52 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -206,6 +208,12 @@ for (const [group, label] of DECKS) {
         && anyCall(F("setValue", group, "cue_default", (v) => v === 0))]);
     FEATURES.push([`${label} Sync toggle`,
         anyCall(F("toggleControl", group, "sync_enabled"))]);
+    FEATURES.push([`${label} Sync Off`,
+        anyCall(F("setValue", group, "sync_enabled", (v) => v === 0))]);
+    const other = group === "[Channel1]" ? "[Channel2]" : "[Channel1]";
+    FEATURES.push([`${label} Drop Cut Play`,
+        anyCall(F("setValue", other, "play", (v) => v === 0))
+        && anyCall(F("setValue", group, "play", (v) => v === 1))]);
     for (let i = 1; i <= 8; ++i)
         FEATURES.push([`${label} Hotcue ${i} press & release`,
             anyCall(F("setValue", group, `hotcue_${i}_activate`, (v) => v === 1))
@@ -283,6 +291,40 @@ for (const [name, ok] of FEATURES)
         && rl.some((c) => c.args[2] === 1) && rl.some((c) => c.args[2] === 0)
         && act.length === 0,
         `${blOn.length} loop presses, ${rl.length} reloop calls, ${act.length} activate calls`);
+}
+
+// ------------------------------------------- v3.7 dropCut second pass ------
+// With loop_enabled = 1 and hotcue_1_enabled = 1, dropCutPlay exits the
+// outgoing loop via reloop_toggle and dropCutHotcue1 jumps hotcue_1_goto.
+{
+    engineState.loop_enabled = 1;
+    engineState.hotcue_1_enabled = 1;
+    for (const [group, label, status] of [["[Channel1]", "Deck 1", 0x90], ["[Channel2]", "Deck 2", 0x91]]) {
+        const other = group === "[Channel1]" ? "[Channel2]" : "[Channel1]";
+        // dropCutPlay (0x42)
+        calls.length = 0;
+        const dcPlay = events.filter((ev) => ev.status === status && ev.data1 === 0x42);
+        for (const ev of dcPlay) dispatch(ev);
+        check(`${label} Drop Cut Play exits outgoing loop`,
+            dcPlay.length > 0
+            && anyCall(F("setValue", other, "reloop_toggle", (v) => v === 1))
+            && anyCall(F("setValue", other, "reloop_toggle", (v) => v === 0))
+            && anyCall(F("setValue", other, "play", (v) => v === 0))
+            && anyCall(F("setValue", group, "play", (v) => v === 1)),
+            `${dcPlay.length} dropCutPlay events`);
+        // dropCutHotcue1 (0x43)
+        calls.length = 0;
+        const dcHc1 = events.filter((ev) => ev.status === status && ev.data1 === 0x43);
+        for (const ev of dcHc1) dispatch(ev);
+        check(`${label} Drop Cut Hotcue 1`,
+            dcHc1.length > 0
+            && anyCall(F("setValue", other, "reloop_toggle", (v) => v === 1))
+            && anyCall(F("setValue", other, "play", (v) => v === 0))
+            && anyCall(F("setValue", group, "hotcue_1_goto", (v) => v === 1))
+            && anyCall(F("setValue", group, "hotcue_1_goto", (v) => v === 0))
+            && anyCall(F("setValue", group, "play", (v) => v === 1)),
+            `${dcHc1.length} dropCutHotcue1 events`);
+    }
 }
 
 // ---------------------------------------------------------------- report ---

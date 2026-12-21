@@ -1,15 +1,17 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.6: 45-node explicit spatial graph (Mixxx LateNight layout,
+// Spatial Console v3.7: 45-node explicit spatial graph (Mixxx LateNight layout,
 // hotcues 1–8) plus single-player pro controls.
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner; A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
+// Hold X + B = Drop Cut Play other deck / Hold X + A = Drop Cut HC1 + Play;
 // Y = Sync + jump cursor to the active deck's Sync node;
 // D-Pad Left/Right, L3, Back = instant zone jumps;
 // Start opens the 3-stage library browser (Tracks -> Sidebar/Deck Pick);
 // LB/RB pure tap = polar-mirror jumps;
 // LB or RB held = off-deck override and vinyl scratch (spin a stick);
-// LB+RB+R3 = ultimate active-deck reset (Gain preserved);
+// LB+RB+RightStick = rapid opposite-direction dual-volume lever swap (3x);
+// LB+RB+R3 = ultimate active-deck reset (Gain & Rate preserved, Sync off);
 // A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
 #pragma once
@@ -123,6 +125,7 @@ int active_note() const { return hold_a_.note; }   // A-held button note
 bool b_held() const { return hold_b_.held; }    // Loop held (HUD indicator)
 bool y_held() const { return hold_y_.held; }    // Sync held (HUD indicator)
 bool x_held() const { return x_held_; }         // X held (loop-size mode HUD)
+bool vol_swap_active() const { return vol_swap_active_; } // LB+RB dual-volume lever swap
 // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
 int knob_value(int ch, int cc) const;
 // Last recorded high-level event ("RESET D1", "CLR HC1" ...); "" if none.
@@ -164,6 +167,7 @@ void mark_override_used(int ovr);
 void end_scratch(std::vector<MidiEvent>& out);
 void apply_circular_scratch(const GamepadInput& in, int ovr, std::vector<MidiEvent>& out);
 void ultimate_reset(std::vector<MidiEvent>& out);
+void drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1);
 void quick_r3(std::vector<MidiEvent>& out);
 void enter_library(std::vector<MidiEvent>& out);
 void emit_library_step(std::vector<MidiEvent>& out, int axis, int sign);
@@ -202,6 +206,7 @@ bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 // so the release does not mirror (or switch library decks).
 bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
 bool lb_used_ = false, rb_used_ = false;
+bool vol_swap_active_ = false;
 
 // 3-stage library browser (Start). Off until Start; Tracks is the entry stage.
 LibraryStage library_stage_ = LibraryStage::Off;

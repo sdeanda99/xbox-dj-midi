@@ -1,4 +1,4 @@
-/* Xbox DJ MIDI — Spatial Console v3.6 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.7 controller script for Mixxx 2.5.
  *
  * 45-node Mixxx LateNight spatial graph (hotcues 1–8), translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
@@ -21,7 +21,9 @@
  * v3.5: notes 0x39..0x3C = hotcue 5..8; notes 0x3D..0x40 = hotcue 5..8 clear.
  *       Bumper-hold stick spin is the scratch touch.
  * v3.6: ch3 notes 0x30..0x34 = library focus tracks / sidebar, enter, move
- *       left / right. 104 controls, 49 handlers. 0x2E/0x2F stay for compatibility.
+ *       left / right. 0x2E/0x2F stay for compatibility.
+ * v3.7: notes 0x41 = syncOff (reset turns sync off without resetting rate),
+ *       0x42 = dropCutPlay, 0x43 = dropCutHotcue1. 110 controls, 52 handlers.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -52,6 +54,41 @@ XboxDJ.cue = function (channel, control, value, status, group) {
 XboxDJ.sync = function (channel, control, value, status, group) {
     // Y = Sync lock toggle: Mixxx lights the SYNC indicator while enabled.
     if (isPress(status, value)) script.toggleControl(group, "sync_enabled");
+};
+
+XboxDJ.syncOff = function (channel, control, value, status, group) {
+    // v3.7 LB+RB+R3 deck reset turns Sync off without resetting rate.
+    if (isPress(status, value)) engine.setValue(group, "sync_enabled", 0);
+};
+
+XboxDJ.dropCutPlay = function (channel, control, value, status, group) {
+    // v3.7 X+B: exit outgoing loop, stop outgoing deck, play incoming deck.
+    if (isPress(status, value)) {
+        var fromGroup = (group === "[Channel2]") ? "[Channel1]" : "[Channel2]";
+        if (engine.getValue(fromGroup, "loop_enabled")) {
+            engine.setValue(fromGroup, "reloop_toggle", 1);
+            engine.setValue(fromGroup, "reloop_toggle", 0);
+        }
+        engine.setValue(fromGroup, "play", 0);
+        engine.setValue(group, "play", 1);
+    }
+};
+
+XboxDJ.dropCutHotcue1 = function (channel, control, value, status, group) {
+    // v3.7 X+A: exit outgoing loop, stop outgoing deck, jump HC1 + play incoming deck.
+    if (isPress(status, value)) {
+        var fromGroup = (group === "[Channel2]") ? "[Channel1]" : "[Channel2]";
+        if (engine.getValue(fromGroup, "loop_enabled")) {
+            engine.setValue(fromGroup, "reloop_toggle", 1);
+            engine.setValue(fromGroup, "reloop_toggle", 0);
+        }
+        engine.setValue(fromGroup, "play", 0);
+        if (engine.getValue(group, "hotcue_1_enabled")) {
+            engine.setValue(group, "hotcue_1_goto", 1);
+            engine.setValue(group, "hotcue_1_goto", 0);
+        }
+        engine.setValue(group, "play", 1);
+    }
 };
 
 XboxDJ.hotcue1 = function (channel, control, value, status, group) {
