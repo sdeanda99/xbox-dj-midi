@@ -123,9 +123,17 @@ check("routing table matches v3.7 spec exactly (110 rows)",
 const jsSrc = fs.readFileSync(JS_PATH, "utf8");
 const calls = [];
 const engineState = { loop_enabled: 0, hotcue_1_enabled: 0 };
+const rateState = { "[Channel1]": 0, "[Channel2]": 0 };
 const engine = {
-    getValue: (group, key) => { calls.push({ fn: "getValue", args: [group, key] }); return engineState[key] ?? 0; },
-    setValue: (group, key, value) => { calls.push({ fn: "setValue", args: [group, key, value] }); },
+    getValue: (group, key) => {
+        calls.push({ fn: "getValue", args: [group, key] });
+        if (key === "rate") return rateState[group] ?? 0;
+        return engineState[key] ?? 0;
+    },
+    setValue: (group, key, value) => {
+        calls.push({ fn: "setValue", args: [group, key, value] });
+        if (key === "rate") rateState[group] = value;
+    },
     setParameter: (group, key, value) => { calls.push({ fn: "setParameter", args: [group, key, value] }); },
     scratchEnable: (...args) => { calls.push({ fn: "scratchEnable", args }); },
     scratchDisable: (...args) => { calls.push({ fn: "scratchDisable", args }); },
@@ -325,6 +333,60 @@ for (const [name, ok] of FEATURES)
             && anyCall(F("setValue", group, "play", (v) => v === 1)),
             `${dcHc1.length} dropCutHotcue1 events`);
     }
+}
+
+// ------------------------------------------- v3.8 relative rate pass -------
+// CC 10 != 64 applies a signed delta (value - 64) / 126.0 to Mixxx's live rate;
+// CC 10 == 64 is an explicit R3 reset to 0.0. Verify smooth progression and clamping.
+{
+    const approx = (a, b) => Math.abs(a - b) < 1e-9;
+    rateState["[Channel1]"] = 0.75;
+    rateState["[Channel2]"] = -0.5;
+    dispatch({ status: 0xB0, data1: 10, data2: 63 });
+    const d1Step1 = rateState["[Channel1]"];
+    dispatch({ status: 0xB0, data1: 10, data2: 63 });
+    const d1Step2 = rateState["[Channel1]"];
+    dispatch({ status: 0xB0, data1: 10, data2: 65 });
+    const d1Up = rateState["[Channel1]"];
+    dispatch({ status: 0xB0, data1: 10, data2: 64 });
+    const d1Reset = rateState["[Channel1]"];
+    rateState["[Channel1]"] = 0.995;
+    dispatch({ status: 0xB0, data1: 10, data2: 67 });
+    const d1ClampHi = rateState["[Channel1]"];
+    rateState["[Channel1]"] = -0.995;
+    dispatch({ status: 0xB0, data1: 10, data2: 61 });
+    const d1ClampLo = rateState["[Channel1]"];
+    check("Deck 1 relative rate progression, reset & clamp",
+        approx(d1Step1, 0.75 - 1 / 126)
+        && approx(d1Step2, 0.75 - 2 / 126)
+        && approx(d1Up, 0.75 - 1 / 126)
+        && d1Reset === 0.0
+        && d1ClampHi === 1.0
+        && d1ClampLo === -1.0,
+        `s1=${d1Step1.toFixed(5)} s2=${d1Step2.toFixed(5)} up=${d1Up.toFixed(5)} rst=${d1Reset}`);
+
+    dispatch({ status: 0xB1, data1: 10, data2: 63 });
+    const d2Step1 = rateState["[Channel2]"];
+    dispatch({ status: 0xB1, data1: 10, data2: 63 });
+    const d2Step2 = rateState["[Channel2]"];
+    dispatch({ status: 0xB1, data1: 10, data2: 65 });
+    const d2Up = rateState["[Channel2]"];
+    dispatch({ status: 0xB1, data1: 10, data2: 64 });
+    const d2Reset = rateState["[Channel2]"];
+    rateState["[Channel2]"] = 0.995;
+    dispatch({ status: 0xB1, data1: 10, data2: 67 });
+    const d2ClampHi = rateState["[Channel2]"];
+    rateState["[Channel2]"] = -0.995;
+    dispatch({ status: 0xB1, data1: 10, data2: 61 });
+    const d2ClampLo = rateState["[Channel2]"];
+    check("Deck 2 relative rate progression, reset & clamp",
+        approx(d2Step1, -0.5 - 1 / 126)
+        && approx(d2Step2, -0.5 - 2 / 126)
+        && approx(d2Up, -0.5 - 1 / 126)
+        && d2Reset === 0.0
+        && d2ClampHi === 1.0
+        && d2ClampLo === -1.0,
+        `s1=${d2Step1.toFixed(5)} s2=${d2Step2.toFixed(5)} up=${d2Up.toFixed(5)} rst=${d2Reset}`);
 }
 
 // ---------------------------------------------------------------- report ---

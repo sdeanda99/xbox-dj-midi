@@ -1277,6 +1277,42 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             mapper.last_event());
         g = xboxdj::GamepadInput{};
         run(g, 1);
+
+        // --- v3.8: relative CC 10 tempo/rate lever + repeated non-dedup + R3 reset 64 ---
+        walk_to(xboxdj::D2_RATE);
+        mark = all.size();
+        g = xboxdj::GamepadInput{};
+        g.righty = 1.0f;
+        run(g, 6);
+        auto wrel = window(mark);
+        std::vector<int> rvals;
+        for (const auto& e : wrel)
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 &&
+                e.data1 == 10)
+                rvals.push_back(e.data2);
+        bool rel_lt64 = !rvals.empty();
+        bool rel_dup = false;
+        for (std::size_t i = 0; i < rvals.size(); ++i) {
+            if (rvals[i] >= 64) rel_lt64 = false;
+            if (i > 0 && rvals[i] == rvals[i - 1]) rel_dup = true;
+        }
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
+        mark = all.size();
+        g.r3 = true;
+        run(g, 1);
+        int rst_val = -1;
+        for (const auto& e : window(mark))
+            if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 &&
+                e.data1 == 10)
+                rst_val = e.data2;
+        add("P13 v3.8 relative CC10 + R3 reset", "repeated <64 (no 64), R3 -> 64",
+            rvals.size() >= 4 && rel_lt64 && rel_dup && rst_val == 64 &&
+                mapper.knob_value(1, 10) == 64,
+            "n=" + std::to_string(rvals.size()) + " dup=" + std::to_string(rel_dup) +
+                " rst=" + std::to_string(rst_val));
+        g = xboxdj::GamepadInput{};
+        run(g, 1);
     }
 
     // ---- Report ----

@@ -144,6 +144,7 @@ void Mapper::reset() {
     scratch_angle_valid_ = false;
     scratch_last_angle_ = 0.0;
     scratch_accum_ = 0.0;
+    rate_accum_.fill(0.0);
     last_event_.clear();
     event_seq_ = 0;
     knobs_.fill(KnobState{});
@@ -335,6 +336,7 @@ void Mapper::drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1) {
 void Mapper::quick_r3(std::vector<MidiEvent>& out) {
     const Node& n = kNodes[focused_];
     if (n.knob) {
+        if (n.id == D1_RATE || n.id == D2_RATE) rate_accum_[n.channel] = 0.0;
         KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
         k.value = n.def;
         k.sent = n.def;
@@ -697,19 +699,41 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (!scratch_gate && !library_mode()) {
         const Node& n = kNodes[focused_];
         if (n.knob) {
-            double d;
-            if (n.horizontal) {
-                d = std::fabs(in.rightx) >= cfg_.deadzone ? static_cast<double>(in.rightx)
-                                                            : -static_cast<double>(in.righty);
+            if (n.id == D1_RATE || n.id == D2_RATE) {
+                const double shaped = shape_stick(-static_cast<double>(in.righty));
+                if (shaped == 0.0) {
+                    rate_accum_[n.channel] = 0.0;
+                } else {
+                    rate_accum_[n.channel] += shaped * step;
+                    int delta = static_cast<int>(std::trunc(rate_accum_[n.channel]));
+                    if (delta != 0) {
+                        rate_accum_[n.channel] -= static_cast<double>(delta);
+                        delta = std::clamp(delta, -63, 63);
+                        // Relative tempo/rate encoder: unconditionally emit every non-zero tick.
+                        out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                                                 static_cast<std::uint8_t>(n.channel), 10,
+                                                 static_cast<std::uint8_t>(64 + delta)});
+                        // Track cumulative drift so reset-preservation checks still see motion.
+                        KnobState& k = knobs_[knob_idx(n.channel, 10)];
+                        k.value = std::clamp(k.value + static_cast<double>(delta), 0.0, 127.0);
+                        k.sent = static_cast<int>(std::lround(k.value));
+                    }
+                }
             } else {
-                d = -static_cast<double>(in.righty); // stick up = increase
-            }
-            const double shaped = shape_stick(d);
-            if (shaped != 0.0) {
-                KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
-                k.value = std::clamp(k.value + shaped * step, 0.0, 127.0);
-                emit_cc(out, n.channel, n.cc,
-                        static_cast<int>(std::lround(k.value)), k.sent);
+                double d;
+                if (n.horizontal) {
+                    d = std::fabs(in.rightx) >= cfg_.deadzone ? static_cast<double>(in.rightx)
+                                                                : -static_cast<double>(in.righty);
+                } else {
+                    d = -static_cast<double>(in.righty); // stick up = increase
+                }
+                const double shaped = shape_stick(d);
+                if (shaped != 0.0) {
+                    KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
+                    k.value = std::clamp(k.value + shaped * step, 0.0, 127.0);
+                    emit_cc(out, n.channel, n.cc,
+                            static_cast<int>(std::lround(k.value)), k.sent);
+                }
             }
         }
     }

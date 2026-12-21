@@ -616,6 +616,8 @@ void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
     bool bar = false;
     if (s.x_loop) {
         text = "X: Loop Size";
+    } else if (s.id == "D1_RATE" || s.id == "D2_RATE") {
+        text = upper(s.label) + " (REL)  R3: Reset";
     } else if (s.kind == "knob") {
         text = upper(s.label) + " " + std::to_string(s.pct) + "%";
         bar = true;

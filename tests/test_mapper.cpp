@@ -1664,8 +1664,87 @@ static void test_v37() {
           "X release after X+A suppresses Track Load (note 44)");
 }
 
+// v3.8: true relative tempo/rate lever on D1_RATE / D2_RATE (CC 10).
+static void test_v38_relative_rate() {
+    for (int d = 0; d < 2; ++d) {
+        Mapper m;
+        const NodeId node = (d == 0) ? xboxdj::D1_RATE : xboxdj::D2_RATE;
+        const std::string tag = (d == 0) ? "D1_RATE" : "D2_RATE";
+        check(walk_to(m, node), "v38 walk to " + tag);
+
+        // Sustained righty > 0 emits repeated non-dedup CC 10 < 64 (never 64).
+        GamepadInput g;
+        g.righty = 1.0f;
+        auto down_evs = run_col(m, g, 6);
+        auto down_vals = cc_values(down_evs, d, 10);
+        bool all_lt64 = !down_vals.empty();
+        bool has_repeat = false;
+        for (std::size_t i = 0; i < down_vals.size(); ++i) {
+            if (down_vals[i] >= 64) all_lt64 = false;
+            if (i > 0 && down_vals[i] == down_vals[i - 1]) has_repeat = true;
+        }
+        check(down_vals.size() >= 4 && all_lt64 && has_repeat,
+              "v38 " + tag + " righty>0 emits repeated CC10 < 64 (never 64)");
+
+        // Release clears accumulator cleanly (no emission).
+        auto rel = run_col(m, GamepadInput{}, 2);
+        check(cc_values(rel, d, 10).empty(), "v38 " + tag + " release silent");
+
+        // Sustained righty < 0 emits repeated non-dedup CC 10 > 64 (never 64).
+        g = GamepadInput{};
+        g.righty = -1.0f;
+        auto up_evs = run_col(m, g, 6);
+        auto up_vals = cc_values(up_evs, d, 10);
+        bool all_gt64 = !up_vals.empty();
+        bool up_repeat = false;
+        for (std::size_t i = 0; i < up_vals.size(); ++i) {
+            if (up_vals[i] <= 64) all_gt64 = false;
+            if (i > 0 && up_vals[i] == up_vals[i - 1]) up_repeat = true;
+        }
+        check(up_vals.size() >= 4 && all_gt64 && up_repeat,
+              "v38 " + tag + " righty<0 emits repeated CC10 > 64 (never 64)");
+
+        // Gentle nudge accumulates sub-tick fractions across frames and clears on release.
+        run_col(m, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.righty = 0.25f; // sub-tick per frame: (0.25-0.12)/0.88^1.6 * 3.175 ~= 0.149/frame
+        auto f1 = cc_values(run_col(m, g, 1), d, 10);
+        auto f_more = cc_values(run_col(m, g, 12), d, 10);
+        check(f1.empty() && !f_more.empty() && f_more.front() == 63,
+              "v38 " + tag + " gentle nudge accumulates sub-tick fractions to CC10=63");
+        run_col(m, GamepadInput{}, 1); // clears residual accumulator
+        auto after_clear = cc_values(run_col(m, g, 1), d, 10);
+        check(after_clear.empty(),
+              "v38 " + tag + " release clears rate_accum_ (fresh single gentle frame silent)");
+        run_col(m, GamepadInput{}, 1);
+
+        // Move off center, verify LB+RB+R3 does NOT emit CC 10 and preserves drift.
+        g = GamepadInput{};
+        g.righty = -1.0f;
+        run_col(m, g, 10);
+        const int drifted = m.knob_value(d, 10);
+        check(drifted != 64, "v38 " + tag + " cumulative drift tracked off 64");
+        g = GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        run_col(m, g, 1);
+        g.r3 = true;
+        auto chord_evs = run_col(m, g, 1);
+        check(cc_values(chord_evs, d, 10).empty() && m.knob_value(d, 10) == drifted,
+              "v38 " + tag + " LB+RB+R3 preserves knob_value and omits CC10");
+        run_col(m, GamepadInput{}, 1);
+
+        // Plain R3 emits explicit CC 10 = 64 reset and restores knob_value to 64.
+        g = GamepadInput{};
+        g.r3 = true;
+        auto rst_vals = cc_values(run_col(m, g, 1), d, 10);
+        check(rst_vals.size() == 1 && rst_vals.front() == 64 && m.knob_value(d, 10) == 64,
+              "v38 " + tag + " R3 emits CC10=64 and resets knob_value to 64");
+    }
+}
+
 int main() {
-    std::printf("Spatial Console v3.7 mapper tests\n");
+    std::printf("Spatial Console v3.8 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -1683,6 +1762,7 @@ int main() {
     test_a_activate();
     test_v34();
     test_v37();
+    test_v38_relative_rate();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

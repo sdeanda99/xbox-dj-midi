@@ -1,4 +1,4 @@
-/* Xbox DJ MIDI — Spatial Console v3.7 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.8 controller script for Mixxx 2.5.
  *
  * 45-node Mixxx LateNight spatial graph (hotcues 1–8), translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
@@ -24,6 +24,8 @@
  *       left / right. 0x2E/0x2F stay for compatibility.
  * v3.7: notes 0x41 = syncOff (reset turns sync off without resetting rate),
  *       0x42 = dropCutPlay, 0x43 = dropCutHotcue1. 110 controls, 52 handlers.
+ * v3.8: CC 0x0A (rate) is a true relative encoder (64 = explicit R3 reset to 0.0;
+ *       any other value applies signed delta (value - 64) / 126.0 to live rate).
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -294,9 +296,17 @@ XboxDJ.volume = function (channel, control, value, status, group) {
     engine.setParameter(group, "volume", value / 127.0);
 };
 
-// Pitch/speed: 64 = center (rate 0), spring range clamped to [-1, 1].
+// Pitch/speed (v3.8 relative encoder): CC 10 = 64 is an explicit R3 reset to 0.0;
+// any other value is a signed delta (value - 64) applied to Mixxx's live rate so
+// nudging after Sync progresses smoothly instead of snapping back to midpoint.
 XboxDJ.rate = function (channel, control, value, status, group) {
-    engine.setValue(group, "rate", Math.max(-1.0, Math.min(1.0, value === 64 ? 0.0 : (value - 64) / 63.0)));
+    if (value === 64) {
+        engine.setValue(group, "rate", 0.0);
+        return;
+    }
+    var cur = engine.getValue(group, "rate");
+    var next = Math.max(-1.0, Math.min(1.0, cur + (value - 64) / 126.0));
+    engine.setValue(group, "rate", next);
 };
 
 // ---- Master / Library knobs (ch 3) ---------------------------------------

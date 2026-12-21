@@ -1,8 +1,9 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.7: 45-node explicit spatial graph (Mixxx LateNight layout,
+// Spatial Console v3.8: 45-node explicit spatial graph (Mixxx LateNight layout,
 // hotcues 1–8) plus single-player pro controls.
 // Left stick = always-on navigator along graph edges; right stick = master
-// knob turner; A activates focused button; B = Loop on the active deck;
+// knob turner (relative CC 10 tempo/rate lever on D1_RATE / D2_RATE);
+// A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
 // Hold X + B = Drop Cut Play other deck / Hold X + A = Drop Cut HC1 + Play;
 // Y = Sync + jump cursor to the active deck's Sync node;
@@ -233,6 +234,9 @@ bool prev_dpad_left_ = false, prev_dpad_right_ = false;
 
 // Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
 std::array<KnobState, 3 * 16> knobs_{};
+
+// Fractional delta accumulators for relative CC 10 tempo/rate (ch 0..1).
+std::array<double, 2> rate_accum_{0.0, 0.0};
 
 // Telemetry: last high-level event string + monotonically increasing counter.
 std::string last_event_;
