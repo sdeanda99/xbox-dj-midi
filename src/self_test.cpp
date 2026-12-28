@@ -1200,6 +1200,52 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         g = xboxdj::GamepadInput{};
         run(g, 1);
 
+        // --- Dual EQ Swap: HiEq (CC 2), MidEq (CC 3), LoEq (CC 4) ---
+        struct EqCheck {
+            xboxdj::NodeId node;
+            int cc;
+            const char* label;
+        };
+        const EqCheck eq_checks[] = {
+            {xboxdj::D1_EQ_HIGH, 2, "P13 Dual HiEq Swap"},
+            {xboxdj::D1_EQ_MID, 3, "P13 Dual MidEq Swap"},
+            {xboxdj::D1_EQ_LOW, 4, "P13 Dual LoEq Swap"},
+        };
+        for (const auto& ec : eq_checks) {
+            walk_to(ec.node);
+            if (mapper.focused() != ec.node) {
+                add(ec.label, "walk to node", false, "walk failed");
+                continue;
+            }
+            const int eq0 = mapper.knob_value(0, ec.cc);
+            const int eq1 = mapper.knob_value(1, ec.cc);
+            const float erx = (eq1 > eq0) ? -1.0f : 1.0f;
+            g = xboxdj::GamepadInput{};
+            g.lb = true;
+            g.rb = true;
+            g.rightx = erx;
+            mark = all.size();
+            run(g, 2);
+            auto weq = window(mark);
+            bool eq_cc0 = false, eq_cc1 = false;
+            for (const auto& e : weq) {
+                if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 0 && e.data1 == ec.cc)
+                    eq_cc0 = true;
+                if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 && e.data1 == ec.cc)
+                    eq_cc1 = true;
+            }
+            const bool eq_opp = (erx > 0)
+                ? (mapper.knob_value(0, ec.cc) < eq0 && mapper.knob_value(1, ec.cc) > eq1)
+                : (mapper.knob_value(0, ec.cc) > eq0 && mapper.knob_value(1, ec.cc) < eq1);
+            add(ec.label,
+                "opposite D1/D2 EQ move, dual_swap_cc matches",
+                mapper.dual_swap_cc() == ec.cc && !mapper.vol_swap_active() && eq_opp && eq_cc0 && eq_cc1,
+                "d1=" + std::to_string(eq0) + "->" + std::to_string(mapper.knob_value(0, ec.cc)) +
+                    " d2=" + std::to_string(eq1) + "->" + std::to_string(mapper.knob_value(1, ec.cc)));
+            g = xboxdj::GamepadInput{};
+            run(g, 1);
+        }
+
         // X+B from D1 -> Drop Cut Play D2 (ch1 note 66)
         ensure_deck(1);
         g = xboxdj::GamepadInput{};

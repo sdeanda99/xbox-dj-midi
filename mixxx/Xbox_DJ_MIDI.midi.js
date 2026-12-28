@@ -1,12 +1,14 @@
-/* Xbox DJ MIDI — Spatial Console v3.8 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v3.9 controller script for Mixxx 2.5.
  *
  * 45-node Mixxx LateNight spatial graph (hotcues 1–8), translated by xbox-dj-midi
  * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
  *
  * MIDI layout:
- *   Deck 1            = ch 1: NoteOn 0x90 / NoteOff 0x80 / CC 0xB0
- *   Deck 2            = ch 2: NoteOn 0x91 / NoteOff 0x81 / CC 0xB1
- *   Master / Library  = ch 3: NoteOn 0x92 / CC 0xB2
+ *   Deck 1            = ch 1: NoteOn 0x90 / NoteOff 0x80 / CC 0xB0 ([Channel1])
+ *   Deck 2            = ch 2: NoteOn 0x91 / NoteOff 0x81 / CC 0xB1 ([Channel2])
+ *   Master / Library  = ch 3: NoteOn 0x92 / CC 0xB2 ([Master] / [Library])
+ *   Deck 3 (P1 outer) = ch 4: NoteOn 0x93 / NoteOff 0x83 / CC 0xB3 ([Channel3])
+ *   Deck 4 (P2 outer) = ch 5: NoteOn 0x94 / NoteOff 0x84 / CC 0xB4 ([Channel4])
  *
  * NoteOff fix: cue + hotcue1..8 are holdable momentaries. The XML maps BOTH
  * NoteOn (0x9n) and NoteOff (0x8n) to the same <key>; isPress() below turns
@@ -23,9 +25,12 @@
  * v3.6: ch3 notes 0x30..0x34 = library focus tracks / sidebar, enter, move
  *       left / right. 0x2E/0x2F stay for compatibility.
  * v3.7: notes 0x41 = syncOff (reset turns sync off without resetting rate),
- *       0x42 = dropCutPlay, 0x43 = dropCutHotcue1. 110 controls, 52 handlers.
+ *       0x42 = dropCutPlay, 0x43 = dropCutHotcue1.
  * v3.8: CC 0x0A (rate) is a true relative encoder (64 = explicit R3 reset to 0.0;
  *       any other value applies signed delta (value - 64) / 126.0 to live rate).
+ * v3.9: 2-Player B2B + 4-Deck support ([Channel3] ch4, [Channel4] ch5),
+ *       same-side drop-cut notes 0x44/0x45 (D1<->D3, D2<->D4), 4-deck scratch.
+ *       214 controls, 54 handlers.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -36,6 +41,21 @@ var XboxDJ = {};
 // True only for a NoteOn with positive velocity (press), never a release.
 function isPress(status, value) {
     return (status & 0xF0) === 0x90 && value > 0;
+}
+
+function deckNum(group) {
+    if (group === "[Channel2]") return 2;
+    if (group === "[Channel3]") return 3;
+    if (group === "[Channel4]") return 4;
+    return 1;
+}
+
+function sameSideOtherGroup(group) {
+    if (group === "[Channel1]") return "[Channel3]";
+    if (group === "[Channel3]") return "[Channel1]";
+    if (group === "[Channel2]") return "[Channel4]";
+    if (group === "[Channel4]") return "[Channel2]";
+    return "[Channel2]";
 }
 
 XboxDJ.init = function (id, debugging) {};
@@ -80,6 +100,36 @@ XboxDJ.dropCutHotcue1 = function (channel, control, value, status, group) {
     // v3.7 X+A: exit outgoing loop, stop outgoing deck, jump HC1 + play incoming deck.
     if (isPress(status, value)) {
         var fromGroup = (group === "[Channel2]") ? "[Channel1]" : "[Channel2]";
+        if (engine.getValue(fromGroup, "loop_enabled")) {
+            engine.setValue(fromGroup, "reloop_toggle", 1);
+            engine.setValue(fromGroup, "reloop_toggle", 0);
+        }
+        engine.setValue(fromGroup, "play", 0);
+        if (engine.getValue(group, "hotcue_1_enabled")) {
+            engine.setValue(group, "hotcue_1_goto", 1);
+            engine.setValue(group, "hotcue_1_goto", 0);
+        }
+        engine.setValue(group, "play", 1);
+    }
+};
+
+XboxDJ.dropCutSameSidePlay = function (channel, control, value, status, group) {
+    // v3.9 2P X+B: same-side drop-cut (D1<->D3 or D2<->D4).
+    if (isPress(status, value)) {
+        var fromGroup = sameSideOtherGroup(group);
+        if (engine.getValue(fromGroup, "loop_enabled")) {
+            engine.setValue(fromGroup, "reloop_toggle", 1);
+            engine.setValue(fromGroup, "reloop_toggle", 0);
+        }
+        engine.setValue(fromGroup, "play", 0);
+        engine.setValue(group, "play", 1);
+    }
+};
+
+XboxDJ.dropCutSameSideHotcue1 = function (channel, control, value, status, group) {
+    // v3.9 2P X+A: same-side drop-cut to HC1 + play (D1<->D3 or D2<->D4).
+    if (isPress(status, value)) {
+        var fromGroup = sameSideOtherGroup(group);
         if (engine.getValue(fromGroup, "loop_enabled")) {
             engine.setValue(fromGroup, "reloop_toggle", 1);
             engine.setValue(fromGroup, "reloop_toggle", 0);
@@ -224,16 +274,16 @@ XboxDJ.cuePlayLatch = function (channel, control, value, status, group) {
     if (isPress(status, value)) engine.setValue(group, "play", 1);
 };
 
-// L3 = deck 1, R3 = deck 2. NoteOn enables the scratch, NoteOff disables it.
+// Bumper-hold spin scratch (Deck 1..4). NoteOn enables, NoteOff disables.
 XboxDJ.scratchTouch = function (channel, control, value, status, group) {
-    var d = (group === "[Channel2]" ? 2 : 1);
+    var d = deckNum(group);
     if (isPress(status, value)) engine.scratchEnable(d, 128, 33 + 1 / 3, 1 / 8, (1 / 8) / 32);
     else engine.scratchDisable(d);
 };
 
 // CC 11 is centered at 64. A zero delta is not a tick.
 XboxDJ.scratchTick = function (channel, control, value, status, group) {
-    var d = (group === "[Channel2]" ? 2 : 1);
+    var d = deckNum(group);
     var dt = value - 64;
     if (dt !== 0) engine.scratchTick(d, dt);
 };

@@ -369,6 +369,15 @@ void draw_value_bar(const xboxdj::Node& n, int value) {
     }
     std::printf("  \033[90mdefault %d\033[0m\n", n.def);
 }
+static const char* dual_swap_badge(const xboxdj::Mapper& m) {
+    switch (m.dual_swap_target()) {
+    case xboxdj::DualSwapTarget::Vol: return "VOL SWAP";
+    case xboxdj::DualSwapTarget::EqHigh: return "HI EQ SWAP";
+    case xboxdj::DualSwapTarget::EqMid: return "MID EQ SWAP";
+    case xboxdj::DualSwapTarget::EqLow: return "LO EQ SWAP";
+    default: return nullptr;
+    }
+}
 void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool gamepad_ok,
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
@@ -406,9 +415,10 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     }
     if (mapper.override_deck() == 1) std::printf("\033[1m\033[46m\033[30m LB: DECK 1 \033[0m ");
     else if (mapper.override_deck() == 2) std::printf("\033[1m\033[43m\033[30m RB: DECK 2 \033[0m ");
-    if (mapper.vol_swap_active()) std::printf("\033[1m\033[43m\033[30m VOL SWAP \033[0m ");
-    if ((mapper.scratch_deck() & 1) != 0) std::printf("\033[1m\033[36m SCRATCH D1 \033[0m ");
-    if ((mapper.scratch_deck() & 2) != 0) std::printf("\033[1m\033[33m SCRATCH D2 \033[0m ");
+    if (const char* badge = dual_swap_badge(mapper))
+        std::printf("\033[1m\033[43m\033[30m %s \033[0m ", badge);
+    if (mapper.scratch_deck() == 1) std::printf("\033[1m\033[36m SCRATCH D1 \033[0m ");
+    if (mapper.scratch_deck() == 2) std::printf("\033[1m\033[33m SCRATCH D2 \033[0m ");
     std::printf("\n\n");
     // Column headers.
     std::printf("  ");
@@ -466,11 +476,63 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                 "    Off-Deck: Hold LB/RB + A/B/Y/M1/M2\033[0m\n");
     std::fflush(stdout);
 }
+void draw_dashboard_2p(const xboxdj::Mapper& p1, const xboxdj::Mapper& p2,
+                       const EventLog& log,
+                       bool p1_ok, const char* p1_name,
+                       bool p2_ok, const char* p2_name,
+                       int subscriber_count, int client, int port) {
+    std::printf("\033[2J\033[H");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.9 -> ALSA -> Mixxx\033[0m  "
+                "\033[1m\033[44m\033[37m 2-PLAYER B2B (4-DECK) \033[0m\n");
+    std::printf("ALSA: \033[32mXbox DJ MIDI\033[0m (%d:%d) subs:%d\n\n", client, port, subscriber_count);
+
+    auto draw_player = [](const char* tag, const char* color, const xboxdj::Mapper& m,
+                          bool ok, const char* name, const char* lb_lbl, const char* rb_lbl) {
+        const xboxdj::Node& f = m.focused_node();
+        const int ch = m.focused_channel();
+        std::printf("%s\033[1m%s\033[0m  Active: \033[1mD%d\033[0m  (%s / %s)   Pad: %s%s\033[0m\n",
+                    color, tag, m.active_deck(), lb_lbl, rb_lbl,
+                    ok ? "\033[32m" : "\033[33m", ok ? name : "disconnected");
+        std::printf("  Focus: \033[1m%-14s\033[0m (%s)", m.focused_label().c_str(), m.focused_id_str().c_str());
+        if (f.knob) {
+            std::printf("  [KNOB ch%d CC%d = %3d/127]", ch, f.cc, m.knob_value(ch, f.cc));
+        } else {
+            std::printf("  [BTN ch%d note %d]", ch, f.note);
+        }
+        if (m.library_mode()) std::printf("  \033[1m\033[45m\033[37m LIB S%d->D%d \033[0m", m.library_stage(), m.library_target_deck());
+        if (const char* badge = dual_swap_badge(m))
+            std::printf("  \033[1m\033[43m\033[30m %s \033[0m", badge);
+        if (m.scratch_deck() != 0) std::printf("  \033[1m\033[36m SCRATCH D%d \033[0m", m.scratch_deck());
+        else if (m.override_deck() != 0) std::printf("  \033[1m\033[43m\033[30m OVR D%d \033[0m", m.override_deck());
+        if (!m.last_event().empty()) std::printf("  \033[90m[%s]\033[0m", m.last_event().c_str());
+        std::printf("\n");
+        const int ld = m.lb_deck(), rd = m.rb_deck();
+        std::printf("  Volumes: D%d=%3d%%  D%d=%3d%%\n\n",
+                    ld, m.knob_value(xboxdj::deck_to_channel(ld), 7) * 100 / 127,
+                    rd, m.knob_value(xboxdj::deck_to_channel(rd), 7) * 100 / 127);
+    };
+
+    draw_player("P1 [LEFT SIDE] ", "\033[36m", p1, p1_ok, p1_name, "LB=D3", "RB=D1");
+    draw_player("P2 [RIGHT SIDE]", "\033[33m", p2, p2_ok, p2_name, "LB=D2", "RB=D4");
+
+    draw_crossfader_bar(p1.knob_value(2, 8));
+    std::printf("\n\033[1mLast MIDI events:\033[0m\n");
+    if (log.lines.empty()) {
+        std::printf("  (none yet)\n");
+    } else {
+        for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
+    }
+    std::printf("\n\033[1m2P B2B CONTROLS\033[0m\n");
+    std::printf("\033[90m  P1 Left: LB=D3  RB=D1   |   P2 Right: LB=D2  RB=D4   |   Unplug 2nd dongle -> auto 1P\033[0m\n");
+    std::printf("\033[90m  VolSwap: LB+RB+RStick (same side)   DropCut: X+B/X+A (same side)   Start: Shared Lib   q=quit\033[0m\n");
+    std::fflush(stdout);
+}
+
 // ---------------------------------------------------------------------------
 // Monitor / verbose loop
 // ---------------------------------------------------------------------------
 int run_monitor(xboxdj::MidiOut& midi, bool verbose,
-                 const std::string& sim_host, int sim_port) {
+                 const std::string& sim_host, int sim_port, bool force_2p) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -478,71 +540,25 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
     }
     const char* home = std::getenv("HOME");
     const std::string cfg_path = std::string(home ? home : ".") + "/.config/xbox-dj-midi/config.json";
-    xboxdj::Mapper mapper{xboxdj::load_config(cfg_path)};
-    SDL_Gamepad* gp = nullptr;
-    SDL_JoystickID gp_id = 0;
-    auto adopt_first_gamepad = [&]() {
-        int count = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&count);
-        if (ids != nullptr && count > 0) {
-            gp = SDL_OpenGamepad(ids[0]);
-            gp_id = ids[0];
-        }
-        SDL_free(ids);
+    const xboxdj::MapperConfig cfg = xboxdj::load_config(cfg_path);
+
+    struct GamepadSlot {
+        SDL_Gamepad* gp = nullptr;
+        SDL_JoystickID id = 0;
+        xboxdj::Mapper mapper;
+        explicit GamepadSlot(const xboxdj::MapperConfig& c, xboxdj::PlayerSide s)
+            : mapper(c, s) {}
     };
-    adopt_first_gamepad();
+    GamepadSlot slots[2] = {
+        GamepadSlot{cfg, force_2p ? xboxdj::PlayerSide::Left : xboxdj::PlayerSide::Single},
+        GamepadSlot{cfg, xboxdj::PlayerSide::Right},
+    };
+    bool two_player = force_2p;
+    double shared_xfade_val = 64.0;
+    int shared_xfade_sent = 64;
     EventLog log;
-    Uint64 last_draw = 0;
-    Uint64 last_sub_check = 0;
-    Uint64 last_tick = SDL_GetTicks();
-    int subs = 0;
-    xboxdj::GamepadInput in;
-    xboxdj::HudTx hud; // UDP state broadcast for xbox-dj-hud (no-op if unused)
-    SimUdp sim;
-    SimUdp* sim_ptr = nullptr;
-    if (sim_port > 0) {
-        std::string err;
-        if (!sim.open(sim_host, sim_port, err)) {
-            std::fprintf(stderr, "sim udp disabled: %s\n", err.c_str());
-        } else {
-            std::fprintf(stderr, "sim udp listening on %s:%d\n", sim_host.c_str(), sim_port);
-            sim_ptr = &sim;
-        }
-    }
-    while (!g_stop.load()) {
-        SDL_Event e;
-        while (SDL_PollEvent(&e)) {
-            switch (e.type) {
-            case SDL_EVENT_QUIT:
-                g_stop.store(true);
-                break;
-            case SDL_EVENT_KEY_DOWN:
-                if (e.key.key == SDLK_Q) g_stop.store(true);
-                break;
-            case SDL_EVENT_GAMEPAD_ADDED:
-                if (gp == nullptr) adopt_first_gamepad();
-                break;
-            case SDL_EVENT_GAMEPAD_REMOVED:
-                if (gp != nullptr && e.gdevice.which == gp_id) {
-                    SDL_CloseGamepad(gp);
-                    gp = nullptr;
-                    gp_id = 0;
-                }
-                break;
-            default:
-                break;
-            }
-        }
-        if (sim_ptr != nullptr) sim_ptr->drain();
-        in = xboxdj::GamepadInput{};
-        if (gp != nullptr) read_gamepad(gp, in); // a real pad wins over the sim feed
-        else if (sim_ptr != nullptr && sim_ptr->live()) in = sim_ptr->in;
-        // Real elapsed frame time for nav repeat + knob rate (~16-20 ms).
-        const Uint64 now = SDL_GetTicks();
-        int dt = static_cast<int>(now - last_tick);
-        last_tick = now;
-        if (dt > 100) dt = 100; // clamp hitches (window unfocused, etc.)
-        const auto events = mapper.update(in, dt);
+
+    auto emit_events = [&](const std::vector<xboxdj::MidiEvent>& events, const char* prefix = nullptr) {
         for (const auto& ev : events) {
             switch (ev.type) {
             case xboxdj::MidiEvent::Type::NoteOn:
@@ -555,37 +571,215 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
                 midi.send_cc(ev.channel, ev.data1, ev.data2);
                 break;
             }
-            log.push(ev.describe());
+            const std::string desc = prefix ? (std::string(prefix) + ev.describe()) : ev.describe();
+            log.push(desc);
             if (verbose) {
-                std::printf("%s\n", ev.describe().c_str());
+                std::printf("%s\n", desc.c_str());
                 std::fflush(stdout);
             }
         }
+    };
+
+    auto enter_2p = [&]() {
+        if (two_player) return;
+        two_player = true;
+        emit_events(slots[0].mapper.release_all_holds(), "[P1] ");
+        emit_events(slots[1].mapper.release_all_holds(), "[P2] ");
+        slots[0].mapper.set_side(xboxdj::PlayerSide::Left);
+        slots[1].mapper.set_side(xboxdj::PlayerSide::Right);
+        // Center shared crossfader on entering 2P B2B mode so players mix via volume levers.
+        shared_xfade_val = 64.0;
+        shared_xfade_sent = 64;
+        slots[0].mapper.sync_crossfader(shared_xfade_val, shared_xfade_sent);
+        slots[1].mapper.sync_crossfader(shared_xfade_val, shared_xfade_sent);
+        midi.send_cc(2, 8, 64);
+        log.push("MODE: 2P B2B (P1: D3/D1 | P2: D2/D4) — XFADE CENTERED");
+    };
+
+    auto exit_2p = [&](const char* reason) {
+        if (!two_player || force_2p) return;
+        two_player = false;
+        emit_events(slots[0].mapper.release_all_holds(), "[P1] ");
+        emit_events(slots[1].mapper.release_all_holds(), "[P2] ");
+        slots[0].mapper.set_side(xboxdj::PlayerSide::Single);
+        slots[0].mapper.sync_crossfader(shared_xfade_val, shared_xfade_sent);
+        log.push(reason);
+    };
+
+    auto adopt_gamepads = [&]() {
+        int count = 0;
+        SDL_JoystickID* ids = SDL_GetGamepads(&count);
+        if (ids != nullptr) {
+            for (int i = 0; i < count; ++i) {
+                const SDL_JoystickID cand = ids[i];
+                if ((slots[0].gp != nullptr && slots[0].id == cand) ||
+                    (slots[1].gp != nullptr && slots[1].id == cand)) {
+                    continue;
+                }
+                if (slots[0].gp == nullptr) {
+                    slots[0].gp = SDL_OpenGamepad(cand);
+                    if (slots[0].gp != nullptr) slots[0].id = cand;
+                } else if (slots[1].gp == nullptr) {
+                    slots[1].gp = SDL_OpenGamepad(cand);
+                    if (slots[1].gp != nullptr) slots[1].id = cand;
+                }
+            }
+            SDL_free(ids);
+        }
+        if (slots[0].gp != nullptr && slots[1].gp != nullptr) {
+            enter_2p();
+        }
+    };
+    adopt_gamepads();
+    if (force_2p) {
+        midi.send_cc(2, 8, 64);
+        log.push("MODE: 2P B2B (--2p forced)");
+    }
+
+    Uint64 last_draw = 0;
+    Uint64 last_sub_check = 0;
+    Uint64 last_tick = SDL_GetTicks();
+    int subs = 0;
+    xboxdj::HudTx hud; // UDP state broadcast for xbox-dj-hud (no-op if unused)
+    SimUdp sim;
+    SimUdp* sim_ptr = nullptr;
+    if (sim_port > 0) {
+        std::string err;
+        if (!sim.open(sim_host, sim_port, err)) {
+            std::fprintf(stderr, "sim udp disabled: %s\n", err.c_str());
+        } else {
+            std::fprintf(stderr, "sim udp listening on %s:%d\n", sim_host.c_str(), sim_port);
+            sim_ptr = &sim;
+        }
+    }
+    auto flash_of = [](const xboxdj::Mapper& m) -> const char* {
+        return m.button_active() ? "A"
+             : m.b_held() ? "B"
+             : m.x_held() ? "X"
+             : m.y_held() ? "Y" : "";
+    };
+
+    while (!g_stop.load()) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            switch (e.type) {
+            case SDL_EVENT_QUIT:
+                g_stop.store(true);
+                break;
+            case SDL_EVENT_KEY_DOWN:
+                if (e.key.key == SDLK_Q) g_stop.store(true);
+                break;
+            case SDL_EVENT_GAMEPAD_ADDED:
+                adopt_gamepads();
+                break;
+            case SDL_EVENT_GAMEPAD_REMOVED:
+                if (slots[1].gp != nullptr && e.gdevice.which == slots[1].id) {
+                    SDL_CloseGamepad(slots[1].gp);
+                    slots[1].gp = nullptr;
+                    slots[1].id = 0;
+                    emit_events(slots[1].mapper.release_all_holds(), "[P2] ");
+                    exit_2p("MODE: 1P (P2 disconnected)");
+                } else if (slots[0].gp != nullptr && e.gdevice.which == slots[0].id) {
+                    SDL_CloseGamepad(slots[0].gp);
+                    slots[0].gp = nullptr;
+                    slots[0].id = 0;
+                    emit_events(slots[0].mapper.release_all_holds(), "[P1] ");
+                    if (slots[1].gp != nullptr && !force_2p) {
+                        // Promote remaining controller to Slot 0 in 1P mode.
+                        emit_events(slots[1].mapper.release_all_holds(), "[P2] ");
+                        slots[0].gp = slots[1].gp;
+                        slots[0].id = slots[1].id;
+                        slots[1].gp = nullptr;
+                        slots[1].id = 0;
+                        exit_2p("MODE: 1P (P1 disconnected, P2 promoted)");
+                    }
+                }
+                break;
+            default:
+                break;
+            }
+        }
+        if (sim_ptr != nullptr) sim_ptr->drain();
+        // Real elapsed frame time for nav repeat + knob rate (~16-20 ms).
+        const Uint64 now = SDL_GetTicks();
+        int dt = static_cast<int>(now - last_tick);
+        last_tick = now;
+        if (dt > 100) dt = 100; // clamp hitches (window unfocused, etc.)
+
+        if (!two_player) {
+            xboxdj::GamepadInput in;
+            if (slots[0].gp != nullptr) read_gamepad(slots[0].gp, in);
+            else if (sim_ptr != nullptr && sim_ptr->live()) in = sim_ptr->in;
+            const auto events = slots[0].mapper.update(in, dt);
+            shared_xfade_val = slots[0].mapper.crossfader_value();
+            shared_xfade_sent = slots[0].mapper.crossfader_sent();
+            emit_events(events);
+        } else {
+            xboxdj::GamepadInput in1, in2;
+            if (slots[0].gp != nullptr) read_gamepad(slots[0].gp, in1);
+            else if (sim_ptr != nullptr && sim_ptr->live()) in1 = sim_ptr->in;
+            if (slots[1].gp != nullptr) read_gamepad(slots[1].gp, in2);
+
+            // P1 update (library blocked if P2 owns it)
+            const bool p2_has_lib = slots[1].mapper.library_mode();
+            slots[0].mapper.sync_crossfader(shared_xfade_val, shared_xfade_sent);
+            const auto ev1 = slots[0].mapper.update(in1, dt, p2_has_lib);
+            if (slots[0].mapper.crossfader_value() != shared_xfade_val ||
+                slots[0].mapper.crossfader_sent() != shared_xfade_sent) {
+                shared_xfade_val = slots[0].mapper.crossfader_value();
+                shared_xfade_sent = slots[0].mapper.crossfader_sent();
+            }
+
+            // P2 update (library blocked if P1 owns it, including same-frame Start)
+            const bool p1_has_lib = slots[0].mapper.library_mode();
+            slots[1].mapper.sync_crossfader(shared_xfade_val, shared_xfade_sent);
+            const auto ev2 = slots[1].mapper.update(in2, dt, p1_has_lib);
+            if (slots[1].mapper.crossfader_value() != shared_xfade_val ||
+                slots[1].mapper.crossfader_sent() != shared_xfade_sent) {
+                shared_xfade_val = slots[1].mapper.crossfader_value();
+                shared_xfade_sent = slots[1].mapper.crossfader_sent();
+                slots[0].mapper.sync_crossfader(shared_xfade_val, shared_xfade_sent);
+            }
+
+            emit_events(ev1, "[P1] ");
+            emit_events(ev2, "[P2] ");
+        }
+
         if (now - last_sub_check >= 1000) { // subscriber poll is an ioctl; keep it cheap
             last_sub_check = now;
             subs = midi.subscriber_count();
         }
-        {
-            const char* flash = mapper.button_active() ? "A"
-                              : mapper.b_held() ? "B"
-                              : mapper.x_held() ? "X"
-                              : mapper.y_held() ? "Y" : "";
-            const bool sim_live = sim_ptr != nullptr && sim_ptr->live();
-            hud.tick(mapper, gp != nullptr || sim_live, flash, now);
+        const bool sim_live = sim_ptr != nullptr && sim_ptr->live();
+        const bool p1_ok = slots[0].gp != nullptr || sim_live;
+        const bool p2_ok = slots[1].gp != nullptr;
+        if (!two_player) {
+            hud.tick(slots[0].mapper, p1_ok, flash_of(slots[0].mapper), now);
+        } else {
+            hud.tick_2p(slots[0].mapper, p1_ok, flash_of(slots[0].mapper),
+                        slots[1].mapper, p2_ok, flash_of(slots[1].mapper), now);
         }
         if (!verbose && now - last_draw >= 50) { // ~20 fps dashboard
             last_draw = now;
-            const char* name = gp != nullptr ? SDL_GetGamepadName(gp)
-                               : (sim_ptr != nullptr && sim_ptr->live()) ? "EasySMX X15 sim"
-                               : "none";
-            const bool pad_ok = gp != nullptr || (sim_ptr != nullptr && sim_ptr->live());
-            draw_dashboard(mapper, log, pad_ok, name, subs,
-                           midi.client_id(), midi.port_id());
+            const char* name1 = slots[0].gp != nullptr ? SDL_GetGamepadName(slots[0].gp)
+                                : sim_live ? "EasySMX X15 sim"
+                                : "none";
+            if (!two_player) {
+                draw_dashboard(slots[0].mapper, log, p1_ok, name1, subs,
+                               midi.client_id(), midi.port_id());
+            } else {
+                const char* name2 = slots[1].gp != nullptr ? SDL_GetGamepadName(slots[1].gp) : "none";
+                draw_dashboard_2p(slots[0].mapper, slots[1].mapper, log,
+                                  p1_ok, name1, p2_ok, name2, subs,
+                                  midi.client_id(), midi.port_id());
+            }
         }
         SDL_Delay(15); // ~60 fps polling -> real dt ~16-20 ms
     }
     sim.close();
-    if (gp != nullptr) SDL_CloseGamepad(gp);
+    emit_events(slots[0].mapper.release_all_holds());
+    emit_events(slots[1].mapper.release_all_holds());
+    if (slots[0].gp != nullptr) SDL_CloseGamepad(slots[0].gp);
+    if (slots[1].gp != nullptr) SDL_CloseGamepad(slots[1].gp);
     SDL_Quit();
     return 0;
 }
@@ -616,7 +810,8 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3.7 (45-node graph, default)\n"
+        "  --monitor              live Spatial Console v3.9 (auto 1P/2P B2B, default)\n"
+        "  --2p                   force 2-Player B2B mode even with <2 controllers\n"
         "  --sim-udp [HOST:PORT]  read EasySMX X15 telemetry (default 127.0.0.1:45822)\n"
         "  --verbose              plain-text MIDI event stream\n"
         "  --check-device         non-blocking device diagnostic (exit 0)\n"
@@ -633,11 +828,13 @@ int main(int argc, char** argv) {
     int delay_ms = 0;
     int wait_sub_ms = 0;
     bool sim_udp = false;
+    bool force_2p = false;
     std::string sim_host = "127.0.0.1";
     int sim_port = 45822;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--monitor") mode = Mode::Monitor;
+        else if (arg == "--2p" || arg == "--multiplayer") force_2p = true;
         else if (arg == "--sim-udp") {
             sim_udp = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -681,7 +878,7 @@ int main(int argc, char** argv) {
                      midi.client_id(), midi.port_id());
         const int rc = run_monitor(midi, mode == Mode::Verbose,
                                    sim_udp ? sim_host : std::string(),
-                                   sim_udp ? sim_port : 0);
+                                   sim_udp ? sim_port : 0, force_2p);
         midi.close();
         return rc;
     }

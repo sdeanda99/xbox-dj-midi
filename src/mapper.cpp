@@ -95,13 +95,139 @@ os << tn << " ch" << static_cast<int>(channel) << ' '
 return os.str();
 }
 
-Mapper::Mapper(MapperConfig cfg) : cfg_(cfg) {
-reset();
+Mapper::Mapper(MapperConfig cfg, PlayerSide side) : cfg_(cfg), side_(side) {
+    reset();
+}
+
+int Mapper::lb_deck() const {
+    if (side_ == PlayerSide::Left) return 3;  // outer-left
+    if (side_ == PlayerSide::Right) return 2; // inner-right
+    return 1;                                 // Single: Deck 1
+}
+
+int Mapper::rb_deck() const {
+    if (side_ == PlayerSide::Left) return 1;  // inner-left
+    if (side_ == PlayerSide::Right) return 4; // outer-right
+    return 2;                                 // Single: Deck 2
+}
+
+int Mapper::other_deck(int deck) const {
+    return deck == lb_deck() ? rb_deck() : lb_deck();
+}
+
+int Mapper::focused_channel() const {
+    const Node& n = kNodes[focused_];
+    if (n.deck == 0) return n.channel;
+    return deck_to_channel(active_deck_);
+}
+
+std::string Mapper::focused_id_str() const {
+    std::string s = node_id_str(focused_);
+    if (side_ == PlayerSide::Left && active_deck_ == 3 && s.rfind("D1_", 0) == 0) {
+        s[1] = '3';
+    } else if (side_ == PlayerSide::Right && active_deck_ == 4 && s.rfind("D2_", 0) == 0) {
+        s[1] = '4';
+    }
+    return s;
+}
+
+std::string Mapper::focused_label() const {
+    std::string s = kNodes[focused_].label;
+    if (side_ == PlayerSide::Left && active_deck_ == 3 && s.size() >= 3 &&
+        s.compare(s.size() - 3, 3, " D1") == 0) {
+        s[s.size() - 1] = '3';
+    } else if (side_ == PlayerSide::Right && active_deck_ == 4 && s.size() >= 3 &&
+               s.compare(s.size() - 3, 3, " D2") == 0) {
+        s[s.size() - 1] = '4';
+    }
+    return s;
+}
+
+NodeId Mapper::deck_node(NodeId d1_node, NodeId d2_node) const {
+    if (side_ == PlayerSide::Left) return d1_node;
+    if (side_ == PlayerSide::Right) return d2_node;
+    return active_deck_ == 2 ? d2_node : d1_node;
+}
+
+DualSwapTarget Mapper::resolve_dual_swap_target() const {
+    switch (focused_) {
+    case D1_EQ_HIGH:
+    case D2_EQ_HIGH:
+        return DualSwapTarget::EqHigh;
+    case D1_EQ_MID:
+    case D2_EQ_MID:
+        return DualSwapTarget::EqMid;
+    case D1_EQ_LOW:
+    case D2_EQ_LOW:
+        return DualSwapTarget::EqLow;
+    default:
+        return DualSwapTarget::Vol;
+    }
+}
+
+void Mapper::set_side(PlayerSide side) {
+    side_ = side;
+    if (side_ == PlayerSide::Left) {
+        if (active_deck_ != 1 && active_deck_ != 3) active_deck_ = 1;
+        if (kNodes[focused_].deck != 1) focused_ = D1_VOL;
+        if (library_deck_ != 1 && library_deck_ != 3) library_deck_ = active_deck_;
+    } else if (side_ == PlayerSide::Right) {
+        if (active_deck_ != 2 && active_deck_ != 4) active_deck_ = 2;
+        if (kNodes[focused_].deck != 2) focused_ = D2_VOL;
+        if (library_deck_ != 2 && library_deck_ != 4) library_deck_ = active_deck_;
+    } else {
+        if (active_deck_ == 3) active_deck_ = 1;
+        else if (active_deck_ == 4) active_deck_ = 2;
+        if (library_deck_ == 3) library_deck_ = 1;
+        else if (library_deck_ == 4) library_deck_ = 2;
+    }
+    reset_nav();
+}
+
+std::vector<MidiEvent> Mapper::release_all_holds() {
+    std::vector<MidiEvent> out;
+    update_hold(hold_a_, false, 0, 0, out);
+    update_hold(hold_b_, false, 0, 0, out);
+    update_hold(hold_y_, false, 0, 0, out);
+    update_hold(hold_hc_up_, false, 0, 0, out);
+    update_hold(hold_hc_down_, false, 0, 0, out);
+    update_hold(hold_hc_back_, false, 0, 0, out);
+    update_hold(hold_hc_start_, false, 0, 0, out);
+    end_scratch(out);
+    x_held_ = false;
+    x_used_for_loop_ = false;
+    loop_sign_ = 0;
+    loop_timer_ms_ = 0;
+    lb_held_ = false;
+    rb_held_ = false;
+    bumper_chord_ = false;
+    lb_used_ = false;
+    rb_used_ = false;
+    dual_swap_target_ = DualSwapTarget::None;
+    library_stage_ = LibraryStage::Off;
+    b_swallowed_ = false;
+    y_swallowed_ = false;
+    prev_a_ = prev_r3_ = prev_x_ = prev_y_ = false;
+    prev_start_ = prev_back_ = prev_l3_ = false;
+    prev_dpad_up_ = prev_dpad_down_ = prev_dpad_left_ = prev_dpad_right_ = false;
+    reset_nav();
+    return out;
 }
 
 void Mapper::reset() {
-    focused_ = CROSSFADER;
-    active_deck_ = 1;
+    if (side_ == PlayerSide::Left) {
+        focused_ = D1_VOL;
+        active_deck_ = 1;
+        library_deck_ = 1;
+    } else if (side_ == PlayerSide::Right) {
+        focused_ = D2_VOL;
+        active_deck_ = 2;
+        library_deck_ = 2;
+    } else {
+        focused_ = CROSSFADER;
+        active_deck_ = 1;
+        library_deck_ = 1;
+    }
     nav_active_ = false;
     nav_axis_ = 0;
     nav_sign_ = 0;
@@ -114,7 +240,7 @@ void Mapper::reset() {
     hold_hc_back_ = Hold{};
     hold_hc_start_ = Hold{};
     x_held_ = false;
-    x_deck_ = 1;
+    x_deck_ = active_deck_;
     x_used_for_loop_ = false;
     loop_sign_ = 0;
     loop_timer_ms_ = 0;
@@ -134,9 +260,8 @@ void Mapper::reset() {
     bumper_chord_ = false;
     lb_used_ = false;
     rb_used_ = false;
-    vol_swap_active_ = false;
+    dual_swap_target_ = DualSwapTarget::None;
     library_stage_ = LibraryStage::Off;
-    library_deck_ = 1;
     b_swallowed_ = false;
     y_swallowed_ = false;
     scratch_deck_ = 0;
@@ -155,6 +280,16 @@ void Mapper::reset() {
             KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
             k.value = n.def;
             k.sent = n.def;
+            // Mirror Deck 1 defaults to Deck 3 (ch 3) and Deck 2 defaults to Deck 4 (ch 4).
+            if (n.channel == 0) {
+                KnobState& k3 = knobs_[knob_idx(3, n.cc)];
+                k3.value = n.def;
+                k3.sent = n.def;
+            } else if (n.channel == 1) {
+                KnobState& k4 = knobs_[knob_idx(4, n.cc)];
+                k4.value = n.def;
+                k4.sent = n.def;
+            }
         }
     }
 }
@@ -206,7 +341,7 @@ void Mapper::update_hold(Hold& h, bool pressed, int ch, int note,
 // deck captured at the X press. Marks X as used so release skips Load.
 void Mapper::emit_loop_size(std::vector<MidiEvent>& out, int sign) {
     const int note = sign < 0 ? 48 : 49;
-    const int ch = x_deck_ - 1;
+    const int ch = deck_to_channel(x_deck_);
     out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
                              static_cast<std::uint8_t>(ch),
                              static_cast<std::uint8_t>(note), 127});
@@ -218,10 +353,12 @@ void Mapper::emit_loop_size(std::vector<MidiEvent>& out, int sign) {
 
 void Mapper::set_focused(NodeId n) {
     focused_ = n;
-    const Node& nn = kNodes[n];
-    if (nn.deck == 1) active_deck_ = 1;
-    else if (nn.deck == 2) active_deck_ = 2;
-    // deck == 0 (master / crossfader) keeps the active deck.
+    if (side_ == PlayerSide::Single) {
+        const Node& nn = kNodes[n];
+        if (nn.deck == 1) active_deck_ = 1;
+        else if (nn.deck == 2) active_deck_ = 2;
+        // deck == 0 (master / crossfader) keeps the active deck.
+    }
 }
 
 // CROSSFADER up is dynamic: it points at the volume knob of the active deck.
@@ -232,8 +369,23 @@ NodeId Mapper::up_of(NodeId n) const {
 
 NodeId Mapper::neighbor(NodeId n, int axis, int sign) const {
     const Node& node = kNodes[n];
-    if (axis == 1) return sign > 0 ? node.right : node.left;
-    return sign > 0 ? node.down : up_of(n);
+    NodeId target = (axis == 1) ? (sign > 0 ? node.right : node.left)
+                                : (sign > 0 ? node.down : up_of(n));
+    if (side_ == PlayerSide::Single) return target;
+    if (side_ == PlayerSide::Left) {
+        if (target == kNodeNone || kNodes[target].deck != 1) return kNodeNone;
+        return target;
+    }
+    // PlayerSide::Right: stay on deck 2 nodes, bridging cleanly over Master.
+    if (axis == 1 && sign > 0) {
+        if (n == D2_EQ_HIGH || n == D2_EQ_MID) return D2_CUE;
+        if (n == D2_EQ_LOW || n == D2_FILTER) return D2_PLAY;
+    } else if (axis == 1 && sign < 0) {
+        if (n == D2_CUE) return D2_EQ_HIGH;
+        if (n == D2_PLAY) return D2_EQ_LOW;
+    }
+    if (target == kNodeNone || kNodes[target].deck != 2) return kNodeNone;
+    return target;
 }
 
 void Mapper::move_nav(int axis, int sign) {
@@ -259,14 +411,14 @@ void Mapper::pulse_note(std::vector<MidiEvent>& out, int ch, int note) {
 }
 
 void Mapper::mark_override_used(int ovr) {
-    if (ovr == 1) lb_used_ = true;
-    else if (ovr == 2) rb_used_ = true;
+    if (ovr == lb_deck()) lb_used_ = true;
+    else if (ovr == rb_deck()) rb_used_ = true;
 }
 
 void Mapper::end_scratch(std::vector<MidiEvent>& out) {
     if (scratch_deck_ == 0) return;
     out.push_back(MidiEvent{MidiEvent::Type::NoteOff,
-                             static_cast<std::uint8_t>(scratch_deck_ - 1),
+                             static_cast<std::uint8_t>(deck_to_channel(scratch_deck_)),
                              56, 0});
     scratch_deck_ = 0;
     scratch_stick_ = 0;
@@ -275,7 +427,7 @@ void Mapper::end_scratch(std::vector<MidiEvent>& out) {
 }
 
 void Mapper::ultimate_reset(std::vector<MidiEvent>& out) {
-    const int ch = active_deck_ - 1; // 0 = Deck 1, 1 = Deck 2
+    const int ch = deck_to_channel(active_deck_);
     // {cc, def}: EQ_HIGH, EQ_MID, EQ_LOW, FILTER, VOL. Gain (CC 1) & Rate (CC 10) stay.
     static constexpr int kDeckKnobs[5][2] = {
         {2, 64}, {3, 64}, {4, 64}, {5, 64}, {7, 100}};
@@ -290,14 +442,14 @@ void Mapper::ultimate_reset(std::vector<MidiEvent>& out) {
     }
     // Turn off Sync (note 65 / 0x41) without resetting Rate/tempo.
     pulse_note(out, ch, 65);
-    record_event(active_deck_ == 2 ? "RESET D2" : "RESET D1");
+    record_event("RESET D" + std::to_string(active_deck_));
 }
 
 void Mapper::drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1) {
     const int from_deck = x_deck_;
-    const int to_deck = (from_deck == 1) ? 2 : 1;
-    const int from_ch = from_deck - 1;
-    const int to_ch = to_deck - 1;
+    const int to_deck = other_deck(from_deck);
+    const int from_ch = deck_to_channel(from_deck);
+    const int to_ch = deck_to_channel(to_deck);
     x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
 
     // Cut outgoing deck volume (CC 7 -> 0).
@@ -314,34 +466,41 @@ void Mapper::drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1) {
     out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
                              static_cast<std::uint8_t>(to_ch), 7, 100});
 
-    // Center Crossfader (ch 2, CC 8 -> 64).
-    KnobState& kx = knobs_[knob_idx(2, 8)];
-    kx.value = 64.0;
-    kx.sent = 64;
-    out.push_back(MidiEvent{MidiEvent::Type::ControlChange, 2, 8, 64});
+    if (side_ == PlayerSide::Single) {
+        // Center Crossfader (ch 2, CC 8 -> 64) in 1P mode.
+        KnobState& kx = knobs_[knob_idx(2, 8)];
+        kx.value = 64.0;
+        kx.sent = 64;
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange, 2, 8, 64});
 
-    // Trigger incoming deck drop-cut action (0x42 play / 0x43 hotcue1 + play).
-    pulse_note(out, to_ch, use_hotcue1 ? 67 : 66);
+        // Trigger incoming deck drop-cut action (0x42 play / 0x43 hotcue1 + play).
+        pulse_note(out, to_ch, use_hotcue1 ? 67 : 66);
 
-    // Switch focus (and active_deck_) to the incoming deck.
-    if (kNodes[focused_].deck == from_deck && kNodes[focused_].mirror != kNodeNone)
-        set_focused(kNodes[focused_].mirror);
-    else
-        set_focused(to_deck == 2 ? D2_VOL : D1_VOL);
+        // Switch focus (and active_deck_) to the incoming deck.
+        if (kNodes[focused_].deck == from_deck && kNodes[focused_].mirror != kNodeNone)
+            set_focused(kNodes[focused_].mirror);
+        else
+            set_focused(to_deck == 2 ? D2_VOL : D1_VOL);
+    } else {
+        // 2P same-side drop-cut (0x44 play / 0x45 hotcue1 + play: D1<->D3 or D2<->D4).
+        // Leaves shared crossfader untouched and preserves relative node focus.
+        pulse_note(out, to_ch, use_hotcue1 ? 69 : 68);
+        active_deck_ = to_deck;
+    }
 
-    record_event(use_hotcue1 ? (to_deck == 2 ? "DROP HC1 D2" : "DROP HC1 D1")
-                             : (to_deck == 2 ? "DROP->D2" : "DROP->D1"));
+    record_event((use_hotcue1 ? "DROP HC1 D" : "DROP->D") + std::to_string(to_deck));
 }
 
 void Mapper::quick_r3(std::vector<MidiEvent>& out) {
     const Node& n = kNodes[focused_];
+    const int ch = focused_channel();
     if (n.knob) {
-        if (n.id == D1_RATE || n.id == D2_RATE) rate_accum_[n.channel] = 0.0;
-        KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
+        if (n.id == D1_RATE || n.id == D2_RATE) rate_accum_[ch] = 0.0;
+        KnobState& k = knobs_[knob_idx(ch, n.cc)];
         k.value = n.def;
         k.sent = n.def;
         out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-                                 static_cast<std::uint8_t>(n.channel),
+                                 static_cast<std::uint8_t>(ch),
                                  static_cast<std::uint8_t>(n.cc),
                                  static_cast<std::uint8_t>(n.def)});
     } else {
@@ -364,7 +523,7 @@ void Mapper::quick_r3(std::vector<MidiEvent>& out) {
             hc = 8; note = 64;
         }
         if (note != 0) {
-            pulse_note(out, n.channel, note);
+            pulse_note(out, ch, note);
             record_event("CLR HC" + std::to_string(hc));
         }
     }
@@ -378,7 +537,7 @@ void Mapper::enter_library(std::vector<MidiEvent>& out) {
     library_deck_ = active_deck_;
     reset_nav();
     pulse_note(out, 2, 48); // libraryFocusTracks
-    record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
+    record_event("LIBRARY D" + std::to_string(active_deck_));
 }
 
 void Mapper::emit_library_step(std::vector<MidiEvent>& out, int axis, int sign) {
@@ -403,14 +562,14 @@ void Mapper::emit_library_step(std::vector<MidiEvent>& out, int axis, int sign) 
     }
     if (library_stage_ == LibraryStage::DeckPick) {
         // Pick the destination deck without moving the library selection.
-        if (axis == 1) library_deck_ = sign < 0 ? 1 : 2;
-        else library_deck_ = library_deck_ == 1 ? 2 : 1;
+        if (axis == 1) library_deck_ = sign < 0 ? lb_deck() : rb_deck();
+        else library_deck_ = other_deck(library_deck_);
     }
 }
 
 void Mapper::emit_cue_play(std::vector<MidiEvent>& out) {
     pulse_note(out, hold_a_.ch, 55);
-    record_event(hold_a_.ch == 0 ? "CUE->PLAY D1" : "CUE->PLAY D2");
+    record_event("CUE->PLAY D" + std::to_string(channel_to_deck(hold_a_.ch)));
 }
 
 int Mapper::knob_value(int ch, int cc) const {
@@ -425,7 +584,6 @@ constexpr double kScratchEngageRadius = 0.45;
 constexpr double kScratchReleaseRadius = 0.35;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kScratchTicksPerRad = 128.0 / (2.0 * kPi);
-constexpr double kVolSwapMult = 3.0;
 } // namespace
 
 void Mapper::apply_circular_scratch(const GamepadInput& in, int ovr,
@@ -455,8 +613,8 @@ void Mapper::apply_circular_scratch(const GamepadInput& in, int ovr,
             scratch_angle_valid_ = true;
             scratch_accum_ = 0.0;
             out.push_back(MidiEvent{MidiEvent::Type::NoteOn,
-                                     static_cast<std::uint8_t>(ovr - 1), 56, 127});
-            record_event(ovr == 2 ? "SCRATCH D2" : "SCRATCH D1");
+                                     static_cast<std::uint8_t>(deck_to_channel(ovr)), 56, 127});
+            record_event("SCRATCH D" + std::to_string(ovr));
         }
         return;
     }
@@ -495,7 +653,7 @@ void Mapper::apply_circular_scratch(const GamepadInput& in, int ovr,
         delta = std::clamp(delta, -63, 63);
         // Every non-zero frame emits, including a repeat of the same value.
         out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-                                 static_cast<std::uint8_t>(ovr - 1),
+                                 static_cast<std::uint8_t>(deck_to_channel(ovr)),
                                  11,
                                  static_cast<std::uint8_t>(64 + delta)});
     }
@@ -520,29 +678,36 @@ void stick_axis(double x, double y, double threshold, int& axis, int& sign) {
 }
 } // namespace
 
-std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
+std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
+                                      bool library_blocked) {
     std::vector<MidiEvent> out;
     if (dt_ms < 1) dt_ms = 1;
     const double rate = static_cast<double>(dt_ms) / 20.0; // normalize to 20 ms frames
     const double step = cfg_.relative_step * 127.0 * rate;
 
-    // ---- LB / RB release: mirror, library deck switch, or suppressed ----
-    // A pure tap (!used && !chord) keeps the polar-opposite mirror jump.
-    // In Library Mode that same tap switches active_deck_ without moving focus.
+    // ---- LB / RB release: mirror (1P), same-side deck switch (2P), or library ----
+    // A pure tap (!used && !chord) keeps the polar-opposite mirror jump in 1P,
+    // or switches active_deck_ to lb_deck()/rb_deck() (preserving relative focus) in 2P.
+    // In Library Mode that same tap switches active_deck_ / library_deck_.
     // Any new button that rose while the bumper was already held sets *_used_,
     // so the release does neither. The LB+RB chord latches bumper_chord_.
     if (in.lb && in.rb) bumper_chord_ = true;
     if (!in.lb && lb_held_) {
         if (!lb_used_ && !bumper_chord_) {
             if (library_mode()) {
-                active_deck_ = 1;
-                library_deck_ = 1;
+                active_deck_ = lb_deck();
+                library_deck_ = lb_deck();
             } else if (!in.rb) {
-                const Node& n = kNodes[focused_];
-                if (n.deck == 2) {
-                    if (n.mirror != kNodeNone) set_focused(n.mirror);
-                } else if (n.deck == 0) {
-                    set_focused(D1_VOL);
+                if (side_ == PlayerSide::Single) {
+                    const Node& n = kNodes[focused_];
+                    if (n.deck == 2) {
+                        if (n.mirror != kNodeNone) set_focused(n.mirror);
+                    } else if (n.deck == 0) {
+                        set_focused(D1_VOL);
+                    }
+                } else if (active_deck_ != lb_deck()) {
+                    active_deck_ = lb_deck();
+                    record_event("DECK D" + std::to_string(active_deck_));
                 }
             }
         }
@@ -552,14 +717,19 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     if (!in.rb && rb_held_) {
         if (!rb_used_ && !bumper_chord_) {
             if (library_mode()) {
-                active_deck_ = 2;
-                library_deck_ = 2;
+                active_deck_ = rb_deck();
+                library_deck_ = rb_deck();
             } else if (!in.lb) {
-                const Node& n = kNodes[focused_];
-                if (n.deck == 1) {
-                    if (n.mirror != kNodeNone) set_focused(n.mirror);
-                } else if (n.deck == 0) {
-                    set_focused(D2_VOL);
+                if (side_ == PlayerSide::Single) {
+                    const Node& n = kNodes[focused_];
+                    if (n.deck == 1) {
+                        if (n.mirror != kNodeNone) set_focused(n.mirror);
+                    } else if (n.deck == 0) {
+                        set_focused(D2_VOL);
+                    }
+                } else if (active_deck_ != rb_deck()) {
+                    active_deck_ = rb_deck();
+                    record_event("DECK D" + std::to_string(active_deck_));
                 }
             }
         }
@@ -568,9 +738,10 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     rb_held_ = in.rb;
     if (!in.lb && !in.rb) bumper_chord_ = false;
 
-    const int ovr = (in.lb && !in.rb) ? 1 : (in.rb && !in.lb) ? 2 : 0;
+    const int ovr = (in.lb && !in.rb) ? lb_deck() : (in.rb && !in.lb) ? rb_deck() : 0;
     const bool vol_swap_gate = in.lb && in.rb && !library_mode();
-    vol_swap_active_ = vol_swap_gate;
+    dual_swap_target_ = vol_swap_gate ? resolve_dual_swap_target()
+                                      : DualSwapTarget::None;
 
     // ---- X: tap = Load on release; hold = loop-size mode (Left Stick only) ----
     // Processed BEFORE the left-stick block so the press frame already gates it.
@@ -589,7 +760,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (!in.x && x_held_) {
         x_held_ = false;
         if (!x_used_for_loop_ && !(library_mode() && ovr == 0)) {
-            pulse_note(out, x_deck_ - 1, 44);
+            pulse_note(out, deck_to_channel(x_deck_), 44);
         }
         loop_sign_ = 0;
         loop_timer_ms_ = 0;
@@ -674,47 +845,54 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         }
     }
 
-    // ---- Right stick: dual-volume lever swap (LB+RB), or focused knob. ----
+    // ---- Right stick: dual-deck Vol/EQ swap (LB+RB), or focused knob. ----
     // Frozen by the scratch gate and Library.
     if (vol_swap_gate) {
-        double delta_d1 = 0.0;
-        double delta_d2 = 0.0;
+        const int cc = dual_swap_cc();
+        const int left_d = lb_deck();
+        const int right_d = rb_deck();
+        const int left_ch = deck_to_channel(left_d);
+        const int right_ch = deck_to_channel(right_d);
+        const double swap_mult = cfg_.dual_swap_mult;
+        double delta_left = 0.0;
+        double delta_right = 0.0;
         if (std::fabs(in.rightx) >= std::fabs(in.righty)) {
             const double d = shape_stick(in.rightx);
-            delta_d2 = d * step * kVolSwapMult;
-            delta_d1 = -delta_d2;
+            delta_right = d * step * swap_mult;
+            delta_left = -delta_right;
         } else {
             const double d = shape_stick(-in.righty);
-            delta_d1 = (active_deck_ == 1 ? d : -d) * step * kVolSwapMult;
-            delta_d2 = -delta_d1;
+            delta_left = (active_deck_ == left_d ? d : -d) * step * swap_mult;
+            delta_right = -delta_left;
         }
-        if (delta_d1 != 0.0 || delta_d2 != 0.0) {
-            KnobState& k1 = knobs_[knob_idx(0, 7)];
-            KnobState& k2 = knobs_[knob_idx(1, 7)];
-            k1.value = std::clamp(k1.value + delta_d1, 0.0, 127.0);
-            k2.value = std::clamp(k2.value + delta_d2, 0.0, 127.0);
-            emit_cc(out, 0, 7, static_cast<int>(std::lround(k1.value)), k1.sent);
-            emit_cc(out, 1, 7, static_cast<int>(std::lround(k2.value)), k2.sent);
+        if (delta_left != 0.0 || delta_right != 0.0) {
+            KnobState& kl = knobs_[knob_idx(left_ch, cc)];
+            KnobState& kr = knobs_[knob_idx(right_ch, cc)];
+            kl.value = std::clamp(kl.value + delta_left, 0.0, 127.0);
+            kr.value = std::clamp(kr.value + delta_right, 0.0, 127.0);
+            emit_cc(out, left_ch, cc, static_cast<int>(std::lround(kl.value)), kl.sent);
+            emit_cc(out, right_ch, cc, static_cast<int>(std::lround(kr.value)), kr.sent);
         }
     } else if (!scratch_gate && !library_mode()) {
         const Node& n = kNodes[focused_];
+        const int ch = focused_channel();
         if (n.knob) {
             if (n.id == D1_RATE || n.id == D2_RATE) {
                 const double shaped = shape_stick(-static_cast<double>(in.righty));
                 if (shaped == 0.0) {
-                    rate_accum_[n.channel] = 0.0;
+                    rate_accum_[ch] = 0.0;
                 } else {
-                    rate_accum_[n.channel] += shaped * step;
-                    int delta = static_cast<int>(std::trunc(rate_accum_[n.channel]));
+                    rate_accum_[ch] += shaped * step;
+                    int delta = static_cast<int>(std::trunc(rate_accum_[ch]));
                     if (delta != 0) {
-                        rate_accum_[n.channel] -= static_cast<double>(delta);
+                        rate_accum_[ch] -= static_cast<double>(delta);
                         delta = std::clamp(delta, -63, 63);
                         // Relative tempo/rate encoder: unconditionally emit every non-zero tick.
                         out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-                                                 static_cast<std::uint8_t>(n.channel), 10,
+                                                 static_cast<std::uint8_t>(ch), 10,
                                                  static_cast<std::uint8_t>(64 + delta)});
                         // Track cumulative drift so reset-preservation checks still see motion.
-                        KnobState& k = knobs_[knob_idx(n.channel, 10)];
+                        KnobState& k = knobs_[knob_idx(ch, 10)];
                         k.value = std::clamp(k.value + static_cast<double>(delta), 0.0, 127.0);
                         k.sent = static_cast<int>(std::lround(k.value));
                     }
@@ -729,9 +907,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
                 }
                 const double shaped = shape_stick(d);
                 if (shaped != 0.0) {
-                    KnobState& k = knobs_[knob_idx(n.channel, n.cc)];
+                    KnobState& k = knobs_[knob_idx(ch, n.cc)];
                     k.value = std::clamp(k.value + shaped * step, 0.0, 127.0);
-                    emit_cc(out, n.channel, n.cc,
+                    emit_cc(out, ch, n.cc,
                             static_cast<int>(std::lround(k.value)), k.sent);
                 }
             }
@@ -743,7 +921,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     if (in.a && !prev_a_) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_a_, true, ovr - 1, 37, out);
+            update_hold(hold_a_, true, deck_to_channel(ovr), 37, out);
         } else if (library_mode()) {
             if (library_stage_ == LibraryStage::Sidebar) {
                 pulse_note(out, 2, 50); // libraryEnter: open the highlighted folder
@@ -757,8 +935,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
                 record_event("PICK DECK");
             } else if (library_stage_ == LibraryStage::DeckPick) {
                 active_deck_ = library_deck_;
-                pulse_note(out, library_deck_ - 1, 44);
-                record_event(library_deck_ == 2 ? "LOAD D2" : "LOAD D1");
+                pulse_note(out, deck_to_channel(library_deck_), 44);
+                record_event("LOAD D" + std::to_string(library_deck_));
                 library_stage_ = LibraryStage::Off;
                 reset_nav();
             }
@@ -767,7 +945,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
         } else {
             const Node& n = kNodes[focused_];
             if (n.knob) hold_a_ = Hold{};
-            else update_hold(hold_a_, true, n.channel, n.note, out);
+            else update_hold(hold_a_, true, focused_channel(), n.note, out);
         }
     } else if (!in.a && prev_a_) {
         update_hold(hold_a_, false, 0, 0, out);
@@ -789,7 +967,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
             b_swallowed_ = true;
         } else if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_b_, true, ovr - 1, 46, out);
+            update_hold(hold_b_, true, deck_to_channel(ovr), 46, out);
         } else if (library_mode()) {
             if (library_stage_ == LibraryStage::DeckPick) {
                 library_stage_ = LibraryStage::Tracks;
@@ -810,7 +988,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
             drop_cut(out, false);
             b_swallowed_ = true;
         } else {
-            update_hold(hold_b_, true, active_deck_ - 1, 46, out);
+            update_hold(hold_b_, true, deck_to_channel(active_deck_), 46, out);
         }
     }
 
@@ -821,12 +999,12 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (!y_swallowed_ && !hold_y_.held) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_y_, true, ovr - 1, 38, out);
+            update_hold(hold_y_, true, deck_to_channel(ovr), 38, out);
         } else if (library_mode()) {
             y_swallowed_ = true;
         } else {
-            update_hold(hold_y_, true, active_deck_ - 1, 38, out);
-            set_focused(active_deck_ == 2 ? D2_SYNC : D1_SYNC);
+            update_hold(hold_y_, true, deck_to_channel(active_deck_), 38, out);
+            set_focused(deck_node(D1_SYNC, D2_SYNC));
         }
     }
     prev_y_ = in.y;
@@ -835,11 +1013,11 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     if (in.dpad_left && !prev_dpad_left_) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            pulse_note(out, ovr - 1, 43);
+            pulse_note(out, deck_to_channel(ovr), 43);
         } else if (library_stage_ == LibraryStage::DeckPick) {
-            library_deck_ = 1;
+            library_deck_ = lb_deck();
         } else {
-            set_focused(active_deck_ == 2 ? D2_VOL : D1_VOL);
+            set_focused(deck_node(D1_VOL, D2_VOL));
         }
     }
     prev_dpad_left_ = in.dpad_left;
@@ -851,11 +1029,11 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
             emit_cue_play(out);
         } else if (ovr != 0) {
             mark_override_used(ovr);
-            pulse_note(out, ovr - 1, 36);
+            pulse_note(out, deck_to_channel(ovr), 36);
         } else if (library_stage_ == LibraryStage::DeckPick) {
-            library_deck_ = 2;
+            library_deck_ = rb_deck();
         } else {
-            set_focused(active_deck_ == 2 ? D2_PLAY : D1_PLAY);
+            set_focused(deck_node(D1_PLAY, D2_PLAY));
         }
     }
     prev_dpad_right_ = in.dpad_right;
@@ -866,11 +1044,13 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (in.dpad_up && !prev_dpad_up_) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_hc_up_, true, ovr - 1, 39, out);
+            update_hold(hold_hc_up_, true, deck_to_channel(ovr), 39, out);
         } else if (library_stage_ == LibraryStage::DeckPick) {
-            library_deck_ = library_deck_ == 1 ? 2 : 1;
-        } else {
+            library_deck_ = other_deck(library_deck_);
+        } else if (!library_blocked) {
             pulse_note(out, 2, 44);
+        } else {
+            record_event("LIB BUSY");
         }
     }
     prev_dpad_up_ = in.dpad_up;
@@ -880,11 +1060,13 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (in.dpad_down && !prev_dpad_down_) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_hc_down_, true, ovr - 1, 40, out);
+            update_hold(hold_hc_down_, true, deck_to_channel(ovr), 40, out);
         } else if (library_stage_ == LibraryStage::DeckPick) {
-            library_deck_ = library_deck_ == 1 ? 2 : 1;
-        } else {
+            library_deck_ = other_deck(library_deck_);
+        } else if (!library_blocked) {
             pulse_note(out, 2, 45);
+        } else {
+            record_event("LIB BUSY");
         }
     }
     prev_dpad_down_ = in.dpad_down;
@@ -895,9 +1077,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (in.back && !prev_back_) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_hc_back_, true, ovr - 1, 41, out);
+            update_hold(hold_hc_back_, true, deck_to_channel(ovr), 41, out);
         } else {
-            set_focused(active_deck_ == 2 ? D2_FILTER : D1_FILTER);
+            set_focused(deck_node(D1_FILTER, D2_FILTER));
         }
     }
     prev_back_ = in.back;
@@ -908,11 +1090,13 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     } else if (in.start && !prev_start_) {
         if (ovr != 0) {
             mark_override_used(ovr);
-            update_hold(hold_hc_start_, true, ovr - 1, 42, out);
+            update_hold(hold_hc_start_, true, deck_to_channel(ovr), 42, out);
         } else if (library_mode()) {
             library_stage_ = LibraryStage::Off;
             reset_nav();
-            record_event(active_deck_ == 2 ? "LIBRARY D2" : "LIBRARY D1");
+            record_event("LIBRARY D" + std::to_string(active_deck_));
+        } else if (library_blocked) {
+            record_event("LIB BUSY");
         } else {
             enter_library(out);
         }
@@ -924,7 +1108,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms) {
     // the bumper so release does not mirror.
     if (in.l3 && !prev_l3_) {
         if (ovr != 0) mark_override_used(ovr);
-        else if (!library_mode()) set_focused(active_deck_ == 2 ? D2_HC1 : D1_HC1);
+        else if (!library_mode()) set_focused(deck_node(D1_HC1, D2_HC1));
     }
     prev_l3_ = in.l3;
 
@@ -986,6 +1170,8 @@ return std::nullopt;
 if (auto v = find_number("deadzone"); v && *v >= 0.0 && *v < 0.9) cfg.deadzone = *v;
 if (auto v = find_number("curve"); v && *v > 0.0 && *v <= 10.0) cfg.curve = *v;
 if (auto v = find_number("relative_step"); v && *v > 0.0 && *v <= 1.0) cfg.relative_step = *v;
+if (auto v = find_number("dual_swap_mult"); v && *v > 0.0 && *v <= 100.0)
+    cfg.dual_swap_mult = *v;
 if (auto v = find_number("nav_threshold"); v && *v > 0.0 && *v <= 1.0) cfg.nav_threshold = *v;
 if (auto v = find_number("nav_initial_delay_ms"); v && *v >= 0 && *v <= 5000)
 cfg.nav_initial_delay_ms = static_cast<int>(*v);

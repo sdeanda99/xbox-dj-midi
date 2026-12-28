@@ -107,8 +107,8 @@ bool dbg() {
 // ---------------------------------------------------------------------------
 struct HudState {
     bool connected = false;
-    int deck = 1;          // 1, 2 or 0 (master / crossfader)
-    std::string id;        // node id, e.g. "D1_VOL" / "CROSSFADER"
+    int deck = 1;          // 1..4 or 0 (master / crossfader)
+    std::string id;        // node id, e.g. "D1_VOL" / "D3_VOL" / "CROSSFADER"
     std::string label;     // e.g. "Vol D1"
     std::string kind;      // "knob" | "btn"
     int value = 0;         // latched knob value 0..127
@@ -116,19 +116,28 @@ struct HudState {
     int xfade = 64;
     bool x_loop = false;   // X held (loop-size mode)
     std::string flash;     // held face button: "A" / "B" / "X" / "Y" / ""
-    std::string event;     // timed event: "RESET D1", "CLR HC3", ...
+    std::string event;     // timed event: "RESET D1", "CLR HC3", "LIB BUSY", ...
     std::string up, down, left, right;
     bool lib_mode = false;
     int lib_stage = 0; // 0 off, 1 sidebar, 2 tracks, 3 deck pick
-    int lib_deck = 1;  // deck the picker will load
-    int scratch = 0;   // bit 0 = deck 1, bit 1 = deck 2
-    int ovr_deck = 0;  // 1 = LB, 2 = RB, 0 = none
+    int lib_deck = 1;  // deck the picker will load (1..4)
+    int scratch = 0;   // 0 none, 1..4 deck being scratched
+    int ovr_deck = 0;  // 0 none, 1..4 deck targeted by held bumper
     bool vol_swap = false; // LB+RB dual-volume lever swap
+    int dual_cc = 0;       // 0 none, 2 hi eq, 3 mid eq, 4 lo eq, 7 vol
+    int dual_left = 100;
+    int dual_right = 100;
+    int lb_deck = 1;
+    int rb_deck = 2;
+    int lb_vol = 100;
+    int rb_vol = 100;
     int d1_vol = 100;
     int d2_vol = 100;
 };
 
 HudState g_state;
+HudState g_state2;
+bool g_two_player = false;
 unsigned long long g_last_udp_ms = 0;
 GtkWidget* g_area = nullptr;
 bool g_was_visible = false;
@@ -162,34 +171,60 @@ void json_str(const char* json, const char* key, std::string& out) {
     while (*++p != '\0' && *p != '"') out.push_back(*p);
 }
 
-void parse_state(const char* json) {
-    g_state.connected = json_bool(json, "connected");
-    g_state.deck = json_int(json, "deck", g_state.deck);
-    g_state.value = json_int(json, "value", g_state.value);
-    g_state.pct = json_int(json, "pct", g_state.value * 100 / 127);
-    g_state.xfade = json_int(json, "xfade", g_state.xfade);
-    g_state.x_loop = json_bool(json, "x_loop");
-    json_str(json, "id", g_state.id);
-    json_str(json, "label", g_state.label);
-    json_str(json, "kind", g_state.kind);
-    json_str(json, "flash", g_state.flash);
-    json_str(json, "event", g_state.event);
-    json_str(json, "up", g_state.up);
-    json_str(json, "down", g_state.down);
-    json_str(json, "left", g_state.left);
-    json_str(json, "right", g_state.right);
-    g_state.lib_mode = json_bool(json, "lib_mode");
-    // Older bridges omit lib_stage. A live library then means the track list.
+void parse_player_fields(const char* json, HudState& st, int dflt_lb, int dflt_rb) {
+    st.connected = json_bool(json, "connected");
+    st.deck = json_int(json, "deck", st.deck);
+    st.value = json_int(json, "value", st.value);
+    st.pct = json_int(json, "pct", st.value * 100 / 127);
+    st.xfade = json_int(json, "xfade", st.xfade);
+    st.x_loop = json_bool(json, "x_loop");
+    json_str(json, "id", st.id);
+    json_str(json, "label", st.label);
+    json_str(json, "kind", st.kind);
+    json_str(json, "flash", st.flash);
+    json_str(json, "event", st.event);
+    json_str(json, "up", st.up);
+    json_str(json, "down", st.down);
+    json_str(json, "left", st.left);
+    json_str(json, "right", st.right);
+    st.lib_mode = json_bool(json, "lib_mode");
     if (json_val(json, "lib_stage") == nullptr)
-        g_state.lib_stage = g_state.lib_mode ? 2 : 0;
+        st.lib_stage = st.lib_mode ? 2 : 0;
     else
-        g_state.lib_stage = json_int(json, "lib_stage", 0);
-    g_state.lib_deck = json_int(json, "lib_deck", g_state.deck == 2 ? 2 : 1);
-    g_state.scratch = json_int(json, "scratch", 0);
-    g_state.ovr_deck = json_int(json, "ovr_deck", 0);
-    g_state.vol_swap = json_bool(json, "vol_swap");
-    g_state.d1_vol = json_int(json, "d1_vol", g_state.d1_vol);
-    g_state.d2_vol = json_int(json, "d2_vol", g_state.d2_vol);
+        st.lib_stage = json_int(json, "lib_stage", 0);
+    st.lib_deck = json_int(json, "lib_deck", st.deck);
+    st.scratch = json_int(json, "scratch", 0);
+    st.ovr_deck = json_int(json, "ovr_deck", 0);
+    st.vol_swap = json_bool(json, "vol_swap");
+    st.lb_deck = json_int(json, "lb_deck", dflt_lb);
+    st.rb_deck = json_int(json, "rb_deck", dflt_rb);
+    st.d1_vol = json_int(json, "d1_vol", st.d1_vol);
+    st.d2_vol = json_int(json, "d2_vol", st.d2_vol);
+    st.lb_vol = json_int(json, "lb_vol", st.d1_vol);
+    st.rb_vol = json_int(json, "rb_vol", st.d2_vol);
+    st.dual_cc = json_int(json, "dual_cc", st.vol_swap ? 7 : 0);
+    st.dual_left = json_int(json, "dual_left", st.lb_vol);
+    st.dual_right = json_int(json, "dual_right", st.rb_vol);
+}
+
+void parse_state(const char* json) {
+    std::string mode;
+    json_str(json, "mode", mode);
+    g_two_player = (mode == "2p");
+    parse_player_fields(json, g_state, g_two_player ? 3 : 1, g_two_player ? 1 : 2);
+
+    if (g_two_player) {
+        const char* p2 = json_val(json, "p2");
+        if (p2 != nullptr && *p2 == '{') {
+            const char* end = std::strchr(p2, '}');
+            if (end != nullptr) {
+                std::string sub(p2, static_cast<std::size_t>(end - p2 + 1));
+                parse_player_fields(sub.c_str(), g_state2, 2, 4);
+            }
+        }
+    } else {
+        g_state2 = HudState{};
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -201,12 +236,16 @@ struct CtrlBox {
 };
 
 std::unordered_map<std::string, CtrlBox> g_layout;
+std::unordered_map<std::string, CtrlBox> g_layout_4deck;
 double g_menubar_dy = 0;   // Qt menu-bar inset; 0 while Mixxx hides the bar
 double g_window_ref_h = 846.0;
 double g_window_ay = 0.0;
 bool g_hide_menubar = false;
+bool g_show_4decks = false;
 struct stat g_layout_st{};
 bool g_layout_st_valid = false;
+struct stat g_layout4_st{};
+bool g_layout4_st_valid = false;
 struct stat g_mixxx_cfg_st{};
 bool g_mixxx_cfg_st_valid = false;
 
@@ -216,7 +255,15 @@ std::string layout_path() {
                 : std::string();
 }
 
-bool load_layout(const std::string& path) {
+std::string layout4_path() {
+    const char* home = g_get_home_dir();
+    return home ? std::string(home) + "/.config/xbox-dj-midi/hud_layout_4deck.json"
+                : std::string();
+}
+
+bool load_layout_into(const std::string& path,
+                      std::unordered_map<std::string, CtrlBox>& target,
+                      bool update_window_meta) {
     GError* err = nullptr;
     JsonParser* parser = json_parser_new();
     if (!json_parser_load_from_file(parser, path.c_str(), &err)) {
@@ -236,16 +283,18 @@ bool load_layout(const std::string& path) {
             if (name == nullptr) continue;
             // "_window" is not a control. menubar_dy falls back to floating_dy.
             if (name[0] == '_') {
-                JsonObject* meta = json_object_get_object_member(root, name);
-                if (meta != nullptr && std::strcmp(name, "_window") == 0) {
-                    if (json_object_has_member(meta, "ref_h"))
-                        g_window_ref_h = json_object_get_double_member(meta, "ref_h");
-                    if (json_object_has_member(meta, "ay"))
-                        g_window_ay = json_object_get_double_member(meta, "ay");
-                    if (json_object_has_member(meta, "menubar_dy"))
-                        g_menubar_dy = json_object_get_double_member(meta, "menubar_dy");
-                    else if (json_object_has_member(meta, "floating_dy"))
-                        g_menubar_dy = json_object_get_double_member(meta, "floating_dy");
+                if (update_window_meta) {
+                    JsonObject* meta = json_object_get_object_member(root, name);
+                    if (meta != nullptr && std::strcmp(name, "_window") == 0) {
+                        if (json_object_has_member(meta, "ref_h"))
+                            g_window_ref_h = json_object_get_double_member(meta, "ref_h");
+                        if (json_object_has_member(meta, "ay"))
+                            g_window_ay = json_object_get_double_member(meta, "ay");
+                        if (json_object_has_member(meta, "menubar_dy"))
+                            g_menubar_dy = json_object_get_double_member(meta, "menubar_dy");
+                        else if (json_object_has_member(meta, "floating_dy"))
+                            g_menubar_dy = json_object_get_double_member(meta, "floating_dy");
+                    }
                 }
                 continue;
             }
@@ -269,54 +318,101 @@ bool load_layout(const std::string& path) {
     }
     g_object_unref(parser);
     if (next.empty()) return false;
-    g_layout = std::move(next);
-    if (dbg()) g_print("xbox-dj-hud: layout %zu boxes from %s\n", g_layout.size(), path.c_str());
+    target = std::move(next);
+    if (dbg()) g_print("xbox-dj-hud: layout %zu boxes from %s\n", target.size(), path.c_str());
     return true;
+}
+
+const CtrlBox* find_box(const std::string& id) {
+    const bool use_4 = g_show_4decks && !g_layout_4deck.empty();
+    if (use_4) {
+        auto it = g_layout_4deck.find(id);
+        if (it != g_layout_4deck.end()) return &it->second;
+    }
+    auto it = g_layout.find(id);
+    if (it != g_layout.end()) return &it->second;
+    // Fallback for D3_*/D4_* onto D1_*/D2_* if 4-deck layout isn't calibrated yet.
+    if (id.size() > 3 && (id.rfind("D3_", 0) == 0 || id.rfind("D4_", 0) == 0)) {
+        std::string fb = id;
+        fb[1] = (id[1] == '3') ? '1' : '2';
+        if (use_4) {
+            auto it4 = g_layout_4deck.find(fb);
+            if (it4 != g_layout_4deck.end()) return &it4->second;
+        }
+        auto it2 = g_layout.find(fb);
+        if (it2 != g_layout.end()) return &it2->second;
+    }
+    return nullptr;
 }
 
 void check_layout() {
     const std::string path = layout_path();
-    if (path.empty()) return;
-    struct stat st{};
-    if (::stat(path.c_str(), &st) != 0) {
-        g_layout_st_valid = false;
-        return;
+    if (!path.empty()) {
+        struct stat st{};
+        if (::stat(path.c_str(), &st) != 0) {
+            g_layout_st_valid = false;
+        } else {
+            const bool changed = !g_layout_st_valid || st.st_mtime != g_layout_st.st_mtime ||
+                                 st.st_mtim.tv_nsec != g_layout_st.st_mtim.tv_nsec;
+            if (changed) {
+                g_layout_st = st;
+                g_layout_st_valid = true;
+                if (load_layout_into(path, g_layout, true) && g_area != nullptr)
+                    gtk_widget_queue_draw(g_area);
+            }
+        }
     }
-    const bool changed = !g_layout_st_valid || st.st_mtime != g_layout_st.st_mtime ||
-                         st.st_mtim.tv_nsec != g_layout_st.st_mtim.tv_nsec;
-    if (!changed) return;
-    g_layout_st = st;
-    g_layout_st_valid = true;
-    if (load_layout(path) && g_area != nullptr) gtk_widget_queue_draw(g_area);
+    const std::string path4 = layout4_path();
+    if (!path4.empty()) {
+        struct stat st{};
+        if (::stat(path4.c_str(), &st) != 0) {
+            g_layout4_st_valid = false;
+            g_layout_4deck.clear();
+        } else {
+            const bool changed = !g_layout4_st_valid || st.st_mtime != g_layout4_st.st_mtime ||
+                                 st.st_mtim.tv_nsec != g_layout4_st.st_mtim.tv_nsec;
+            if (changed) {
+                g_layout4_st = st;
+                g_layout4_st_valid = true;
+                if (load_layout_into(path4, g_layout_4deck, false) && g_area != nullptr)
+                    gtk_widget_queue_draw(g_area);
+            }
+        }
+    }
 }
 
-// hide_menubar is "1" or "0" under [Config]. A missing file or key is false.
-bool read_hide_menubar(const std::string& path) {
+// Reads [Config] hide_menubar and [Skin] show_4decks from mixxx.cfg.
+void read_mixxx_cfg_flags(const std::string& path, bool& hide_menubar, bool& show_4decks) {
+    hide_menubar = false;
+    show_4decks = false;
     FILE* f = std::fopen(path.c_str(), "r");
-    if (f == nullptr) return false;
+    if (f == nullptr) return;
     char line[512];
-    bool in_config = false;
-    bool hide = false;
+    int section = 0; // 1 = [Config], 2 = [Skin]
     while (std::fgets(line, sizeof(line), f) != nullptr) {
         const char* p = line;
         while (*p == ' ' || *p == '\t') ++p;
         if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0') continue;
         if (*p == '[') {
-            in_config = std::strncmp(p, "[Config]", 8) == 0;
+            if (std::strncmp(p, "[Config]", 8) == 0) section = 1;
+            else if (std::strncmp(p, "[Skin]", 6) == 0) section = 2;
+            else section = 0;
             continue;
         }
-        if (!in_config) continue;
-        if (std::strncmp(p, "hide_menubar", 12) != 0) continue;
-        const char sep = p[12];
-        if (sep != ' ' && sep != '\t' && sep != '=' && sep != '\0' && sep != '\n' && sep != '\r')
-            continue;
-        p += 12;
-        while (*p == ' ' || *p == '\t' || *p == '=') ++p;
-        hide = (*p == '1');
-        break;
+        auto match_bool = [](const char* ln, const char* key, bool& out) {
+            const std::size_t n = std::strlen(key);
+            if (std::strncmp(ln, key, n) != 0) return;
+            const char sep = ln[n];
+            if (sep != ' ' && sep != '\t' && sep != '=' && sep != '\0' && sep != '\n' && sep != '\r')
+                return;
+            ln += n;
+            while (*ln == ' ' || *ln == '\t' || *ln == '=') ++ln;
+            out = (*ln == '1');
+        };
+        if (section == 1) match_bool(p, "hide_menubar", hide_menubar);
+        else if (section == 2) match_bool(p, "show_4decks", show_4decks);
     }
     std::fclose(f);
-    return hide;
 }
 
 std::string mixxx_cfg_path() {
@@ -329,12 +425,14 @@ void check_mixxx_cfg() {
     const std::string path = mixxx_cfg_path();
     if (path.empty()) {
         g_hide_menubar = false;
+        g_show_4decks = false;
         return;
     }
     struct stat st{};
     if (::stat(path.c_str(), &st) != 0) {
         g_mixxx_cfg_st_valid = false;
         g_hide_menubar = false;
+        g_show_4decks = false;
         return;
     }
     const bool changed = !g_mixxx_cfg_st_valid || st.st_mtime != g_mixxx_cfg_st.st_mtime ||
@@ -342,7 +440,7 @@ void check_mixxx_cfg() {
     if (!changed) return;
     g_mixxx_cfg_st = st;
     g_mixxx_cfg_st_valid = true;
-    g_hide_menubar = read_hide_menubar(path);
+    read_mixxx_cfg_flags(path, g_hide_menubar, g_show_4decks);
 }
 
 // ---------------------------------------------------------------------------
@@ -611,22 +709,25 @@ std::string upper(std::string s) {
 // Dark translucent floating tag: label (+ mini level bar on knobs), hotcue /
 // button hints, or the loop-size mode. Docked above the box, below near top.
 void draw_tag(cairo_t* cr, const HudState& s, double bx, double by, double bw,
-              double bh, Rgb col) {
+              double bh, Rgb col, const char* prefix = nullptr) {
     std::string text;
     bool bar = false;
     if (s.x_loop) {
         text = "X: Loop Size";
-    } else if (s.id == "D1_RATE" || s.id == "D2_RATE") {
+    } else if (s.id.size() >= 7 && s.id.compare(s.id.size() - 5, 5, "_RATE") == 0) {
         text = upper(s.label) + " (REL)  R3: Reset";
     } else if (s.kind == "knob") {
         text = upper(s.label) + " " + std::to_string(s.pct) + "%";
         bar = true;
-    } else if (s.id == "D1_CUE" || s.id == "D2_CUE") {
+    } else if (s.id.size() >= 6 && s.id.compare(s.id.size() - 4, 4, "_CUE") == 0) {
         text = "A: Cue  |  Hold A + B/M2: Cue->Play";
     } else if (s.id.find("_HC") != std::string::npos) {
         text = "A: Press  R3: Clear";
     } else {
         text = "A: Press";
+    }
+    if (prefix != nullptr && *prefix != '\0') {
+        text = std::string(prefix) + text;
     }
 
     PangoLayout* layout = pango_cairo_create_layout(cr);
@@ -728,10 +829,10 @@ void paint_centered(cairo_t* cr, const char* font, const char* text,
     g_object_unref(layout);
 }
 
-// Deck-picker card centered on the tracks pane. The selected pill glows in
-// that deck's color; the other pill stays dim.
+// Deck-picker card centered on the tracks pane. Supports both 1P (D1/D2) and
+// 2P same-side deck pairs (P1: D3/D1, P2: D2/D4).
 void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, double pane_h,
-                      int lib_deck) {
+                      int lib_deck, int left_deck, int right_deck, const char* owner_tag = nullptr) {
     double cw = 420.0;
     double ch = 112.0;
     if (pane_w < cw) cw = std::max(80.0, pane_w);
@@ -742,9 +843,12 @@ void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, 
         mx = std::clamp(mx, 3.0, std::max(3.0, g_hypr.mon_w_log - cw - 3.0));
         my = std::clamp(my, 3.0, std::max(3.0, g_hypr.mon_h_log - ch - 3.0));
     }
-    const bool d1 = lib_deck == 1;
-    const bool d2 = lib_deck == 2;
-    const Rgb stroke = d1 ? kCyan : d2 ? kOrange : kPurple;
+    const bool left_on = lib_deck == left_deck;
+    const bool right_on = lib_deck == right_deck;
+    auto deck_col = [](int d) -> Rgb {
+        return (d == 1 || d == 3) ? kCyan : (d == 2 || d == 4) ? kOrange : kPurple;
+    };
+    const Rgb stroke = left_on ? deck_col(left_deck) : right_on ? deck_col(right_deck) : kPurple;
 
     rounded_rect(cr, mx, my, cw, ch, 12.0);
     cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.94);
@@ -753,7 +857,9 @@ void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, 
     cairo_set_source_rgba(cr, stroke.r, stroke.g, stroke.b, 0.95);
     cairo_stroke(cr);
 
-    paint_centered(cr, "Sans Bold 11", "LOAD SELECTED SONG TO:",
+    std::string heading = owner_tag ? (std::string(owner_tag) + " LOAD SELECTED SONG TO:")
+                                    : std::string("LOAD SELECTED SONG TO:");
+    paint_centered(cr, "Sans Bold 11", heading.c_str(),
                    mx, my + 6.0, cw, 18.0, 0.96, 0.96, 0.97, 1.0);
 
     const double pill_h = std::min(36.0, std::max(18.0, ch - 62.0));
@@ -782,18 +888,53 @@ void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, 
                            0.75, 0.75, 0.78, 0.55);
         }
     };
-    pill(px0, "DECK 1", d1, kCyan);
-    pill(px0 + pill_w + gap, "DECK 2", d2, kOrange);
+    const std::string l_lbl = "DECK " + std::to_string(left_deck);
+    const std::string r_lbl = "DECK " + std::to_string(right_deck);
+    pill(px0, l_lbl.c_str(), left_on, deck_col(left_deck));
+    pill(px0 + pill_w + gap, r_lbl.c_str(), right_on, deck_col(right_deck));
 
     paint_centered(cr, "Sans 9",
                    "Left Stick / LB / RB: Pick Deck  |  A: Load  |  B: Back",
                    mx + 8.0, my + ch - 24.0, cw - 16.0, 16.0, 0.82, 0.84, 0.88, 1.0);
 }
 
+// Draw one player's focus box + RESET gold flash + floating tag.
+void draw_player_focus(cairo_t* cr, const HudState& s, Rgb base_col, const char* tag_prefix) {
+    const CtrlBox* box = find_box(s.id);
+    if (box == nullptr) return;
+    Rgb col = base_col;
+    if (s.flash == "A" || s.flash == "B" || s.flash == "Y") col = kGreen;
+    const bool clr = s.event.rfind("CLR HC", 0) == 0;
+    const bool rst = s.event.rfind("RESET D", 0) == 0;
+    if (clr) col = kRed;
+    if (rst) col = kGold;
+
+    double bx = 0, by = 0;
+    box_pos(*box, bx, by);
+    draw_highlight(cr, bx, by, box->w, box->h, col, kBorderPx);
+
+    // RESET D1..D4: EQ, filter, volume, and sync light up gold. Gain & Rate stay dark.
+    if (rst && s.event.size() >= 8) {
+        const char dch = s.event[7];
+        static const char* kSuffixes[6] = {
+            "_EQ_HIGH", "_EQ_MID", "_EQ_LOW", "_FILTER", "_VOL", "_SYNC"
+        };
+        for (const char* suf : kSuffixes) {
+            const std::string kid = std::string("D") + dch + suf;
+            const CtrlBox* kb = find_box(kid);
+            if (kb == nullptr) continue;
+            double kx = 0, ky = 0;
+            box_pos(*kb, kx, ky);
+            draw_highlight(cr, kx, ky, kb->w, kb->h, kGold, 2.0);
+        }
+    }
+
+    draw_tag(cr, s, bx, by, box->w, box->h, col, tag_prefix);
+}
+
 // Library border over the sidebar or tracks pane, the deck-picker card,
-// scratch jog rings, and the bumper-override pill. Drawn even when the
-// focused id is missing.
-void draw_mode_overlays(cairo_t* cr, const HudState& s) {
+// scratch jog rings, and the bumper-override / vol-swap pills.
+void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, double banner_y_off) {
     const double y_adj = g_window_ay * (g_hypr.win_h - g_window_ref_h) +
                          (g_hide_menubar ? 0.0 : g_menubar_dy);
     if (s.lib_stage == 1 || s.lib_stage == 2 || s.lib_stage == 3) {
@@ -808,51 +949,80 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s) {
         const double h = g_hypr.win_h - (y - g_hypr.win_y) - 6.0;
         if (w > 8.0 && h > 8.0) {
             draw_highlight(cr, x, y, w, h, kPurple, kBorderPx);
+            const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
             if (s.lib_stage == 1) {
-                draw_banner(cr, x, y + 8.0, w,
-                            "LIBRARY: SIDEBAR  |  Stick: Browse / R: Expand  |  A: Open Tracks  |  B: Exit",
-                            kPurple);
+                const std::string t = pfx + "LIBRARY: SIDEBAR  |  Stick: Browse / R: Expand  |  A: Open Tracks  |  B: Exit";
+                draw_banner(cr, x, y + 8.0, w, t.c_str(), kPurple);
             } else if (s.lib_stage == 2) {
-                draw_banner(cr, x, y + 8.0, w,
-                            "LIBRARY: TRACKS  |  Stick: Pick Song  |  A: Choose Deck  |  B: Sidebar",
-                            kPurple);
+                const std::string t = pfx + "LIBRARY: TRACKS  |  Stick: Pick Song  |  A: Choose Deck  |  B: Sidebar";
+                draw_banner(cr, x, y + 8.0, w, t.c_str(), kPurple);
             } else {
-                draw_deck_picker(cr, x, y, w, h, s.lib_deck);
+                draw_deck_picker(cr, x, y, w, h, s.lib_deck, s.lb_deck, s.rb_deck, owner_tag);
             }
         }
     }
-    auto jog = [&](const char* id, const char* label, Rgb col) {
-        const auto jit = g_layout.find(id);
-        if (jit == g_layout.end()) return;
+    auto jog = [&](int deck, Rgb col) {
+        const std::string jid = "D" + std::to_string(deck) + "_JOG";
+        const CtrlBox* jb = find_box(jid);
+        if (jb == nullptr) return;
         double jx = 0, jy = 0;
-        box_pos(jit->second, jx, jy);
-        draw_highlight(cr, jx, jy, jit->second.w, jit->second.h, col, kBorderPx);
-        draw_banner(cr, jx - 24.0, jy - 30.0, jit->second.w + 48.0, label, col);
+        box_pos(*jb, jx, jy);
+        draw_highlight(cr, jx, jy, jb->w, jb->h, col, kBorderPx);
+        const std::string lbl = "SCRATCH D" + std::to_string(deck);
+        draw_banner(cr, jx - 24.0, jy - 30.0, jb->w + 48.0, lbl.c_str(), col);
     };
-    if ((s.scratch & 1) != 0) jog("D1_JOG", "SCRATCH D1", kCyan);
-    if ((s.scratch & 2) != 0) jog("D2_JOG", "SCRATCH D2", kOrange);
-    if (s.ovr_deck == 1 || s.ovr_deck == 2) {
-        const char* which = s.ovr_deck == 1 ? "LB: DECK 1" : "RB: DECK 2";
-        const std::string text = std::string(which) +
+    if (s.scratch >= 1 && s.scratch <= 4) {
+        jog(s.scratch, (s.scratch == 1 || s.scratch == 3) ? kCyan : kOrange);
+    }
+    if (s.ovr_deck >= 1 && s.ovr_deck <= 4) {
+        const char* side_btn = (s.ovr_deck == s.lb_deck) ? "LB" : "RB";
+        const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
+        const std::string text = pfx + side_btn + ": DECK " + std::to_string(s.ovr_deck) +
             "   Spin Stick: Scratch (CCW Fwd / CW Rew)  A: Cue (+B/M2 Play)"
             "  B: Loop  Y: Sync  M2: Play  M1: PFL  Up/Dn/Bk/St: HC1-4";
-        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0, g_hypr.win_w, text.c_str(), kGold);
+        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0 + banner_y_off, g_hypr.win_w, text.c_str(), kGold);
     }
-    if (s.vol_swap) {
-        auto hl = [&](const char* id, Rgb col) {
-            const auto kit = g_layout.find(id);
-            if (kit == g_layout.end()) return;
+    if (s.vol_swap || s.dual_cc != 0) {
+        const int cc = s.dual_cc != 0 ? s.dual_cc : 7;
+        const char* suffix = "_VOL";
+        const char* title = "VOL SWAP";
+        const char* hint = "Swap Faders";
+        if (cc == 2) {
+            suffix = "_EQ_HIGH";
+            title = "HI EQ SWAP";
+            hint = "Swap Hi EQ";
+        } else if (cc == 3) {
+            suffix = "_EQ_MID";
+            title = "MID EQ SWAP";
+            hint = "Swap Mid EQ";
+        } else if (cc == 4) {
+            suffix = "_EQ_LOW";
+            title = "LO EQ SWAP";
+            hint = "Swap Lo EQ";
+        }
+        auto hl = [&](int deck, Rgb col) {
+            const std::string vid = "D" + std::to_string(deck) + suffix;
+            const CtrlBox* kb = find_box(vid);
+            if (kb == nullptr) return;
             double kx = 0, ky = 0;
-            box_pos(kit->second, kx, ky);
-            draw_highlight(cr, kx, ky, kit->second.w, kit->second.h, col, kBorderPx);
+            box_pos(*kb, kx, ky);
+            draw_highlight(cr, kx, ky, kb->w, kb->h, col, kBorderPx);
         };
-        hl("D1_VOL", kCyan);
-        hl("D2_VOL", kOrange);
-        char text[160];
+        hl(s.lb_deck, (s.lb_deck == 1 || s.lb_deck == 3) ? kCyan : kOrange);
+        hl(s.rb_deck, (s.rb_deck == 1 || s.rb_deck == 3) ? kCyan : kOrange);
+        const int lv = (s.dual_cc != 0) ? s.dual_left : s.lb_vol;
+        const int rv = (s.dual_cc != 0) ? s.dual_right : s.rb_vol;
+        char text[192];
+        const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
         std::snprintf(text, sizeof(text),
-                      "VOL SWAP  D1 %d%% <-> D2 %d%%   |   RStick: Swap Faders   |   R3: Deck Reset (keeps Gain & Rate)",
-                      s.d1_vol, s.d2_vol);
-        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0, g_hypr.win_w, text, kGold);
+                      "%s%s  D%d %d%% <-> D%d %d%%   |   RStick: %s   |   R3: Deck Reset (keeps Gain & Rate)",
+                      pfx.c_str(), title, s.lb_deck, lv, s.rb_deck, rv, hint);
+        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0 + banner_y_off, g_hypr.win_w, text, kGold);
+    }
+    if (s.event == "LIB BUSY") {
+        const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
+        const std::string text = pfx + "LIBRARY BUSY (other player browsing)";
+        draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0 + banner_y_off, g_hypr.win_w, text.c_str(), kPurple);
     }
 }
 
@@ -863,10 +1033,13 @@ void draw_cheat_sheet(cairo_t* cr, const HudState&) {
     if (off != nullptr && std::strcmp(off, "1") == 0) return;
     if (g_hypr.win_w < 64.0 || g_hypr.win_h < 48.0) return;
 
-    const char* text =
-        "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  DropCut: X+B(Play)/X+A(HC1)  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  VolSwap: LB+RB+RStick\n"
-        "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2\n"
-        "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Lib (Stick + A Enter/Load + B Back)  |  LB/RB(tap): Mirror";
+    const char* text = g_two_player
+        ? "2P B2B  |  P1 Left: LB=D3  RB=D1  |  P2 Right: LB=D2  RB=D4  |  DropCut: X+B(Play)/X+A(HC1)  |  Vol/EQ Swap: LB+RB+RStick\n"
+          "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Scratch: Hold LB/RB + Spin\n"
+          "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Shared Library  |  LT/RT: Shared Crossfader"
+        : "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  DropCut: X+B(Play)/X+A(HC1)  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  Vol/EQ Swap: LB+RB+RStick\n"
+          "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2\n"
+          "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Lib (Stick + A Enter/Load + B Back)  |  LB/RB(tap): Mirror";
 
     const double avail = std::max(40.0, g_hypr.win_w - 16.0);
     PangoLayout* layout = pango_cairo_create_layout(cr);
@@ -907,51 +1080,24 @@ void on_draw(GtkDrawingArea*, cairo_t* cr, int, int, gpointer) {
     if (dbg()) {
         static int n = 0;
         if ((n++ & 31) == 0)
-            g_print("hud: +%llu draw #%d id=%s\n", now_ms(), n, s.id.c_str());
+            g_print("hud: +%llu draw #%d mode=%s id=%s\n",
+                    now_ms(), n, g_two_player ? "2p" : "1p", s.id.c_str());
     }
-    const auto it = g_layout.find(s.id);
-    if (dbg()) {
-        static int m = 0;
-        if ((m++ & 31) == 0) {
-            double dx0 = 0, dy0 = 0;
-            if (it != g_layout.end()) box_pos(it->second, dx0, dy0);
-            g_print("hud: +%llu box id='%s' found=%d at (%g,%g) win=(%g,%g %gx%g) float=%d udp=%llu ok=%d mix=%d ws=%d/%d\n",
-                    now_ms(), s.id.c_str(), it != g_layout.end(), dx0, dy0, g_hypr.win_x,
-                    g_hypr.win_y, g_hypr.win_w, g_hypr.win_h, static_cast<int>(g_hypr.floating),
-                    g_last_udp_ms, g_hypr.ok, g_hypr.have_mixxx, g_hypr.mixxx_ws, g_hypr.active_ws);
+    if (!g_two_player) {
+        const Rgb col = s.deck == 1 ? kCyan : s.deck == 2 ? kOrange : kPurple;
+        draw_player_focus(cr, s, col, nullptr);
+        draw_mode_overlays(cr, s, nullptr, 0.0);
+    } else {
+        const std::string p1_pfx = "P1·D" + std::to_string(s.deck) + " ";
+        const std::string p2_pfx = "P2·D" + std::to_string(g_state2.deck) + " ";
+        draw_player_focus(cr, s, kCyan, p1_pfx.c_str());
+        if (g_state2.connected || !g_state2.id.empty()) {
+            draw_player_focus(cr, g_state2, kOrange, p2_pfx.c_str());
         }
+        draw_mode_overlays(cr, s, "P1", 0.0);
+        const bool p1_banner = (s.ovr_deck >= 1 && s.ovr_deck <= 4) || s.vol_swap || s.dual_cc != 0 || s.event == "LIB BUSY";
+        draw_mode_overlays(cr, g_state2, "P2", p1_banner ? 30.0 : 0.0);
     }
-    if (it != g_layout.end()) {
-    Rgb col = s.deck == 1 ? kCyan : s.deck == 2 ? kOrange : kPurple;
-    if (s.flash == "A" || s.flash == "B" || s.flash == "Y") col = kGreen;
-    const bool clr = s.event.rfind("CLR HC", 0) == 0;
-    const bool rst = s.event.rfind("RESET D", 0) == 0;
-    if (clr) col = kRed;
-    if (rst) col = kGold;
-
-    double bx, by;
-    box_pos(it->second, bx, by);
-    draw_highlight(cr, bx, by, it->second.w, it->second.h, col, kBorderPx);
-
-    // RESET D1/D2: EQ, filter, volume, and sync light up gold. Gain & Rate stay dark.
-    if (rst) {
-        static const char* kDeckKnobs[2][6] = {
-            {"D1_EQ_HIGH", "D1_EQ_MID", "D1_EQ_LOW", "D1_FILTER", "D1_VOL", "D1_SYNC"},
-            {"D2_EQ_HIGH", "D2_EQ_MID", "D2_EQ_LOW", "D2_FILTER", "D2_VOL", "D2_SYNC"},
-        };
-        const int deck = s.event[7] == '2' ? 1 : 0;
-        for (const char* kid : kDeckKnobs[deck]) {
-            const auto kit = g_layout.find(kid);
-            if (kit == g_layout.end()) continue;
-            double kx, ky;
-            box_pos(kit->second, kx, ky);
-            draw_highlight(cr, kx, ky, kit->second.w, kit->second.h, kGold, 2.0);
-        }
-    }
-
-    draw_tag(cr, s, bx, by, it->second.w, it->second.h, col);
-    }
-    draw_mode_overlays(cr, s);
     draw_cheat_sheet(cr, s);
 }
 
@@ -1033,7 +1179,7 @@ gboolean on_tick(gpointer) {
 
 gboolean on_udp(GIOChannel* src, GIOCondition, gpointer) {
     const gint fd = g_io_channel_unix_get_fd(src);
-    char buf[1024];
+    char buf[4096];
     for (;;) {
         const ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
         if (n <= 0) break; // EAGAIN or closed: keep watching

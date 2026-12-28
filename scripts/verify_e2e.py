@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 
-ROOT = "/home/slientbob/Projects/xbox-dj-midi"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRIDGE = os.path.expanduser("~/.local/bin/xbox-dj-midi")
 MJS = f"{ROOT}/tests/test_mixxx_mapping.mjs"
 PORT_SPEC = "Xbox DJ MIDI:Xbox DJ MIDI"
