@@ -2098,27 +2098,27 @@ static void test_dual_eq_swap() {
         {xboxdj::D1_EQ_LOW, xboxdj::D2_EQ_LOW, xboxdj::DualSwapTarget::EqLow, 4, "LoEq"},
     };
 
-    // 1P mode: verify each EQ band (from both D1 and D2 focus) swaps oppositely at 12x rate
-    // capped at 64 (0 dB unity) without touching Vol (CC 7) or the other EQ bands, freezes
+    // 1P mode: verify each EQ band (from both D1 and D2 focus) swaps oppositely across full
+    // 0..127 range at 12x rate without touching Vol (CC 7) or the other EQ bands, freezes
     // nav/X-loop, suppresses mirror, and keeps LB+RB+R3 Ultimate Reset intact.
     for (const auto& b : bands) {
         Mapper m;
         check(walk_to(m, b.d1_node), std::string("eq-swap walk to ") + b.name + " D1");
-        // Both start at 64 (0 dB unity). Flicking right cuts D1 -> 0 while pinning D2 cleanly at 64.
+        // Both start at 64 (middle). Flicking right drives D1 64->0 and D2 64->127.
         GamepadInput g;
         g.lb = true;
         g.rb = true;
         g.rightx = 1.0f;
         g.leftx = -1.0f; // nav must stay frozen
-        auto evs = run_col(m, g, 5); // held well past 2 frames: D2 must NEVER exceed 64
+        auto evs = run_col(m, g, 3);
         check(m.dual_swap_active() && !m.vol_swap_active() &&
                   m.dual_swap_target() == b.target && m.dual_swap_cc() == b.cc,
               std::string("eq-swap target active for ") + b.name);
         check(m.focused() == b.d1_node,
               std::string("eq-swap freezes Left Stick nav on ") + b.name);
-        check(m.knob_value(0, b.cc) == 0 && m.knob_value(1, b.cc) == 64 &&
-                  !cc_values(evs, 0, b.cc).empty(),
-              std::string("eq-swap horizontal right cuts D1->0 and caps D2 at 64 unity on ") + b.name);
+        check(m.knob_value(0, b.cc) == 0 && m.knob_value(1, b.cc) == 127 &&
+                  !cc_values(evs, 0, b.cc).empty() && !cc_values(evs, 1, b.cc).empty(),
+              std::string("eq-swap horizontal right flips ") + b.name + " D1 64->0 and D2 64->127");
         check(cc_values(evs, 0, 7).empty() && cc_values(evs, 1, 7).empty(),
               std::string("eq-swap ") + b.name + " does not touch Vol CC 7");
         for (int other_cc : {2, 3, 4}) {
@@ -2126,62 +2126,49 @@ static void test_dual_eq_swap() {
             check(cc_values(evs, 0, other_cc).empty() && cc_values(evs, 1, other_cc).empty(),
                   std::string("eq-swap ") + b.name + " does not touch other EQ CC");
         }
-        // Now flick left: classic DJ swap D1 0 -> 64 (unity) AND D2 64 -> 0 simultaneously!
+        // Flick left: full opposite reversal D1 0->127 and D2 127->0.
         g.rightx = -1.0f;
-        auto ev_back = run_col(m, g, 5);
-        check(m.knob_value(0, b.cc) == 64 && m.knob_value(1, b.cc) == 0 &&
+        auto ev_back = run_col(m, g, 4);
+        check(m.knob_value(0, b.cc) == 127 && m.knob_value(1, b.cc) == 0 &&
                   !cc_values(ev_back, 0, b.cc).empty() && !cc_values(ev_back, 1, b.cc).empty(),
-              std::string("eq-swap horizontal left swaps ") + b.name + " D1 0->64 and D2 64->0 cleanly");
+              std::string("eq-swap horizontal left flips ") + b.name + " D1 0->127 and D2 127->0");
+        // Vertical down on D1: lowers active deck (D1 127->0) and raises D2 (0->127).
+        g.rightx = 0.0f;
+        g.righty = 1.0f;
+        auto ev_down = run_col(m, g, 4);
+        check(m.knob_value(0, b.cc) == 0 && m.knob_value(1, b.cc) == 127 &&
+                  !cc_values(ev_down, 0, b.cc).empty() && !cc_values(ev_down, 1, b.cc).empty(),
+              std::string("eq-swap D1 vertical down lowers D1->0 and raises D2->127 on ") + b.name);
         // Release bumpers -> chord suppresses mirror jump.
         run_col(m, GamepadInput{}, 1);
         check(!m.dual_swap_active() && m.focused() == b.d1_node,
               std::string("eq-swap release clears state and suppresses mirror on ") + b.name);
 
-        // From D2 focus (currently D1=64, D2=0): vertical up raises active deck (D2 0->64), cuts D1 (64->0).
+        // From D2 focus (currently D1=0, D2=127): vertical down lowers D2->0, raises D1->127,
+        // then vertical up raises D2->127, lowers D1->0.
         check(walk_to(m, b.d2_node), std::string("eq-swap walk to ") + b.name + " D2");
         g = GamepadInput{};
         g.lb = true;
         g.rb = true;
-        g.righty = -1.0f;
+        g.righty = 1.0f;
         g.x = true;
         g.lefty = -1.0f;
-        auto ev2 = run_col(m, g, 5);
+        auto ev2 = run_col(m, g, 4);
         check(count_note(ev2, MidiEvent::Type::NoteOn, 1, 48) == 0,
               std::string("eq-swap freezes X loop sizing on ") + b.name);
-        check(m.knob_value(1, b.cc) == 64 && m.knob_value(0, b.cc) == 0 &&
+        check(m.knob_value(1, b.cc) == 0 && m.knob_value(0, b.cc) == 127 &&
                   !cc_values(ev2, 0, b.cc).empty() && !cc_values(ev2, 1, b.cc).empty(),
-              std::string("eq-swap D2 vertical up raises D2 0->64 and cuts D1 64->0 on ") + b.name);
+              std::string("eq-swap D2 vertical down lowers D2->0 and raises D1->127 on ") + b.name);
+        g.righty = -1.0f;
+        run_col(m, g, 4);
+        check(m.knob_value(1, b.cc) == 127 && m.knob_value(0, b.cc) == 0,
+              std::string("eq-swap D2 vertical up raises D2->127 and lowers D1->0 on ") + b.name);
         // LB+RB+R3 still performs Ultimate Reset on active deck (D2).
         g.r3 = true;
         auto rst = run_col(m, g, 1);
         check(count_note(rst, MidiEvent::Type::NoteOn, 1, 65) == 1 && m.last_event() == "RESET D2",
               std::string("eq-swap preserves LB+RB+R3 reset on ") + b.name);
         run_col(m, GamepadInput{}, 1);
-    }
-
-    // Manual Right Stick (without LB+RB) still boosts EQ above 64, and an already-boosted EQ
-    // is neither pushed higher nor yanked down when its side is raised, yet cuts cleanly when lowered.
-    {
-        Mapper m;
-        check(walk_to(m, xboxdj::D1_EQ_LOW), "eq-swap manual boost walk to D1_EQ_LOW");
-        GamepadInput g;
-        g.righty = -1.0f;
-        run_col(m, g, 12); // push D1_EQ_LOW well above 64
-        const int boosted = m.knob_value(0, 4);
-        check(boosted > 90, "manual Right Stick still boosts EQ above 64");
-        // Raise D1 via dual swap: stays at boosted (does not climb further or jump down), D2 cuts 64->0.
-        g = GamepadInput{};
-        g.lb = true;
-        g.rb = true;
-        g.rightx = -1.0f;
-        run_col(m, g, 3);
-        check(m.knob_value(0, 4) == boosted && m.knob_value(1, 4) == 0,
-              "dual EQ swap preserves already-boosted ceiling without pushing higher");
-        // Now cut D1 via dual swap: D1 drops from boosted -> 0, D2 rises 0 -> 64.
-        g.rightx = 1.0f;
-        run_col(m, g, 5);
-        check(m.knob_value(0, 4) == 0 && m.knob_value(1, 4) == 64,
-              "dual EQ swap cuts already-boosted deck to 0 while raising other to 64");
     }
 
     // Filter stays on Vol Swap fallback (only Hi/Mid/Lo EQ opt into dual EQ swap).
@@ -2198,8 +2185,8 @@ static void test_dual_eq_swap() {
               "Filter focus still falls back to Vol Swap");
     }
 
-    // 2P mode: P1 swaps D3(ch3)<->D1(ch0) on LoEq (0..64 unity cap),
-    //          P2 swaps D2(ch1)<->D4(ch4) on HiEq (0..64 unity cap).
+    // 2P mode: P1 swaps D3(ch3)<->D1(ch0) on LoEq (full 0..127),
+    //          P2 swaps D2(ch1)<->D4(ch4) on HiEq (full 0..127).
     {
         Mapper p1(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Left);
         Mapper p2(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Right);
@@ -2209,19 +2196,16 @@ static void test_dual_eq_swap() {
         g.lb = true;
         g.rb = true;
         g.rightx = 1.0f;
-        run_col(p1, g, 3); // cut D3 -> 0, D1 stays 64
-        run_col(p2, g, 3); // cut D2 -> 0, D4 stays 64
-        g.rightx = -1.0f;
-        auto e1 = run_col(p1, g, 4); // swap D3 0->64, D1 64->0
-        auto e2 = run_col(p2, g, 4); // swap D2 0->64, D4 64->0
-        check(p1.dual_swap_cc() == 4 && p1.knob_value(3, 4) == 64 && p1.knob_value(0, 4) == 0 &&
+        auto e1 = run_col(p1, g, 3); // D3 64->0, D1 64->127
+        auto e2 = run_col(p2, g, 3); // D2 64->0, D4 64->127
+        check(p1.dual_swap_cc() == 4 && p1.knob_value(3, 4) == 0 && p1.knob_value(0, 4) == 127 &&
                   !cc_values(e1, 3, 4).empty() && !cc_values(e1, 0, 4).empty() &&
                   cc_values(e1, 1, 4).empty() && cc_values(e1, 4, 4).empty(),
-              "eq-swap 2P P1 swaps D3(ch3)<->D1(ch0) LoEq (0..64 unity) without touching P2");
-        check(p2.dual_swap_cc() == 2 && p2.knob_value(1, 2) == 64 && p2.knob_value(4, 2) == 0 &&
+              "eq-swap 2P P1 swaps D3(ch3)->0 <-> D1(ch0)->127 LoEq without touching P2");
+        check(p2.dual_swap_cc() == 2 && p2.knob_value(1, 2) == 0 && p2.knob_value(4, 2) == 127 &&
                   !cc_values(e2, 1, 2).empty() && !cc_values(e2, 4, 2).empty() &&
                   cc_values(e2, 0, 2).empty() && cc_values(e2, 3, 2).empty(),
-              "eq-swap 2P P2 swaps D2(ch1)<->D4(ch4) HiEq (0..64 unity) without touching P1");
+              "eq-swap 2P P2 swaps D2(ch1)->0 <-> D4(ch4)->127 HiEq without touching P1");
     }
 
     // Config loader reads dual_swap_mult and rejects invalid values.

@@ -1200,7 +1200,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         g = xboxdj::GamepadInput{};
         run(g, 1);
 
-        // --- Dual EQ Swap: HiEq (CC 2), MidEq (CC 3), LoEq (CC 4), 0..64 unity cap ---
+        // --- Dual EQ Swap: HiEq (CC 2), MidEq (CC 3), LoEq (CC 4), full 0..127 range ---
         struct EqCheck {
             xboxdj::NodeId node;
             int cc;
@@ -1217,15 +1217,13 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 add(ec.label, "walk to node", false, "walk failed");
                 continue;
             }
-            // Prime D1->0 (and D2 stays/drops toward 64) then swap back D1 0->64, D2 ->0.
+            const int eq0 = mapper.knob_value(0, ec.cc);
+            const int eq1 = mapper.knob_value(1, ec.cc);
+            const float erx = (eq1 > eq0) ? -1.0f : 1.0f;
             g = xboxdj::GamepadInput{};
             g.lb = true;
             g.rb = true;
-            g.rightx = 1.0f;
-            run(g, 3);
-            const int eq0 = mapper.knob_value(0, ec.cc);
-            const int eq1 = mapper.knob_value(1, ec.cc);
-            g.rightx = -1.0f;
+            g.rightx = erx;
             mark = all.size();
             run(g, 4);
             auto weq = window(mark);
@@ -1238,9 +1236,11 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             }
             const int end0 = mapper.knob_value(0, ec.cc);
             const int end1 = mapper.knob_value(1, ec.cc);
-            const bool eq_ok = (eq0 == 0 && end0 == 64 && end1 == 0 && end1 < eq1);
+            const bool eq_ok = (erx > 0)
+                ? (end0 == 0 && end1 == 127 && end0 < eq0 && end1 > eq1)
+                : (end0 == 127 && end1 == 0 && end0 > eq0 && end1 < eq1);
             add(ec.label,
-                "opposite D1/D2 EQ swap capped at 64 unity, dual_swap_cc matches",
+                "opposite D1/D2 EQ full 0..127 swap, dual_swap_cc matches",
                 mapper.dual_swap_cc() == ec.cc && !mapper.vol_swap_active() && eq_ok && eq_cc0 && eq_cc1,
                 "d1=" + std::to_string(eq0) + "->" + std::to_string(end0) +
                     " d2=" + std::to_string(eq1) + "->" + std::to_string(end1));
