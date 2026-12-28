@@ -382,7 +382,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.7 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.9 -> ALSA -> Mixxx\033[0m  ");
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
@@ -465,7 +465,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
     std::printf("\n\033[1mCOMBOS CHEAT SHEET\033[0m\n");
     std::printf("\033[90m  Cue->Play: Hold A(Cue)+B/M2"
                 "    DropCut: X+B(Play)/X+A(HC1)"
-                "    VolSwap: LB+RB+RStick\033[0m\n");
+                "    Vol/EQ Swap: LB+RB+RStick\033[0m\n");
     std::printf("\033[90m  Loop: B    Size: Hold X+LStick"
                 "    Reset(no Gain/Rate, SyncOff): LB+RB+R3"
                 "    LT/RT=Xfade    q=quit\033[0m\n");
@@ -524,7 +524,7 @@ void draw_dashboard_2p(const xboxdj::Mapper& p1, const xboxdj::Mapper& p2,
     }
     std::printf("\n\033[1m2P B2B CONTROLS\033[0m\n");
     std::printf("\033[90m  P1 Left: LB=D3  RB=D1   |   P2 Right: LB=D2  RB=D4   |   Unplug 2nd dongle -> auto 1P\033[0m\n");
-    std::printf("\033[90m  VolSwap: LB+RB+RStick (same side)   DropCut: X+B/X+A (same side)   Start: Shared Lib   q=quit\033[0m\n");
+    std::printf("\033[90m  Vol/EQ Swap: LB+RB+RStick (same side)   DropCut: X+B/X+A (same side)   Start: Shared Lib   q=quit\033[0m\n");
     std::fflush(stdout);
 }
 

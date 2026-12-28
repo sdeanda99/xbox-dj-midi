@@ -785,7 +785,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
     if (scratch_gate) {
         // Both sticks belong to the scratch gate. Navigation stays frozen.
     } else if (vol_swap_gate) {
-        // Dual-volume lever swap freezes Left Stick navigation and X-loop sizing.
+        // Dual Vol/EQ swap freezes Left Stick navigation and X-loop sizing.
         reset_nav();
         loop_sign_ = 0;
         loop_timer_ms_ = 0;
@@ -866,10 +866,18 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
             delta_right = -delta_left;
         }
         if (delta_left != 0.0 || delta_right != 0.0) {
+            // EQ swaps stop cleanly at 64 (0 dB unity) so a rapid flick never slams
+            // Mixxx into +12 dB boost/clipping; already-boosted EQs can still cut down
+            // without jumping, and manual Right Stick without LB+RB retains 0..127 boost.
+            const bool is_eq = (dual_swap_target_ != DualSwapTarget::Vol);
+            auto apply_swap = [is_eq](KnobState& k, double delta) {
+                const double ceiling = is_eq ? std::max(64.0, k.value) : 127.0;
+                k.value = std::clamp(k.value + delta, 0.0, ceiling);
+            };
             KnobState& kl = knobs_[knob_idx(left_ch, cc)];
             KnobState& kr = knobs_[knob_idx(right_ch, cc)];
-            kl.value = std::clamp(kl.value + delta_left, 0.0, 127.0);
-            kr.value = std::clamp(kr.value + delta_right, 0.0, 127.0);
+            apply_swap(kl, delta_left);
+            apply_swap(kr, delta_right);
             emit_cc(out, left_ch, cc, static_cast<int>(std::lround(kl.value)), kl.sent);
             emit_cc(out, right_ch, cc, static_cast<int>(std::lround(kr.value)), kr.sent);
         }

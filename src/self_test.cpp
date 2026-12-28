@@ -1200,7 +1200,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         g = xboxdj::GamepadInput{};
         run(g, 1);
 
-        // --- Dual EQ Swap: HiEq (CC 2), MidEq (CC 3), LoEq (CC 4) ---
+        // --- Dual EQ Swap: HiEq (CC 2), MidEq (CC 3), LoEq (CC 4), 0..64 unity cap ---
         struct EqCheck {
             xboxdj::NodeId node;
             int cc;
@@ -1217,15 +1217,17 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 add(ec.label, "walk to node", false, "walk failed");
                 continue;
             }
-            const int eq0 = mapper.knob_value(0, ec.cc);
-            const int eq1 = mapper.knob_value(1, ec.cc);
-            const float erx = (eq1 > eq0) ? -1.0f : 1.0f;
+            // Prime D1->0 (and D2 stays/drops toward 64) then swap back D1 0->64, D2 ->0.
             g = xboxdj::GamepadInput{};
             g.lb = true;
             g.rb = true;
-            g.rightx = erx;
+            g.rightx = 1.0f;
+            run(g, 3);
+            const int eq0 = mapper.knob_value(0, ec.cc);
+            const int eq1 = mapper.knob_value(1, ec.cc);
+            g.rightx = -1.0f;
             mark = all.size();
-            run(g, 2);
+            run(g, 4);
             auto weq = window(mark);
             bool eq_cc0 = false, eq_cc1 = false;
             for (const auto& e : weq) {
@@ -1234,14 +1236,14 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == 1 && e.data1 == ec.cc)
                     eq_cc1 = true;
             }
-            const bool eq_opp = (erx > 0)
-                ? (mapper.knob_value(0, ec.cc) < eq0 && mapper.knob_value(1, ec.cc) > eq1)
-                : (mapper.knob_value(0, ec.cc) > eq0 && mapper.knob_value(1, ec.cc) < eq1);
+            const int end0 = mapper.knob_value(0, ec.cc);
+            const int end1 = mapper.knob_value(1, ec.cc);
+            const bool eq_ok = (eq0 == 0 && end0 == 64 && end1 == 0 && end1 < eq1);
             add(ec.label,
-                "opposite D1/D2 EQ move, dual_swap_cc matches",
-                mapper.dual_swap_cc() == ec.cc && !mapper.vol_swap_active() && eq_opp && eq_cc0 && eq_cc1,
-                "d1=" + std::to_string(eq0) + "->" + std::to_string(mapper.knob_value(0, ec.cc)) +
-                    " d2=" + std::to_string(eq1) + "->" + std::to_string(mapper.knob_value(1, ec.cc)));
+                "opposite D1/D2 EQ swap capped at 64 unity, dual_swap_cc matches",
+                mapper.dual_swap_cc() == ec.cc && !mapper.vol_swap_active() && eq_ok && eq_cc0 && eq_cc1,
+                "d1=" + std::to_string(eq0) + "->" + std::to_string(end0) +
+                    " d2=" + std::to_string(eq1) + "->" + std::to_string(end1));
             g = xboxdj::GamepadInput{};
             run(g, 1);
         }

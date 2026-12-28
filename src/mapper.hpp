@@ -12,7 +12,8 @@
 // LB/RB pure tap = polar-mirror jumps (1P) or same-side deck switch (2P:
 //   P1 Left: LB=D3, RB=D1; P2 Right: LB=D2, RB=D4);
 // LB or RB held = off-deck override and vinyl scratch (spin a stick);
-// LB+RB+RightStick = rapid opposite-direction dual-volume lever swap (3x);
+// LB+RB+RightStick = rapid opposite-direction dual swap (default 12x;
+//   Hi/Mid/Lo EQ capped at 64 unity, Volume 0..127 elsewhere);
 // LB+RB+R3 = ultimate active-deck reset (Gain & Rate preserved, Sync off);
 // A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
