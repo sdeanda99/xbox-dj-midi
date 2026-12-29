@@ -61,10 +61,15 @@ float norm_trigger(Sint16 raw) {
     return v;
 }
 void read_gamepad(SDL_Gamepad* gp, xboxdj::GamepadInput& in) {
-    in.a = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);
-    in.b = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);
-    in.x = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
-    in.y = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
+    // SDL names face buttons by position. A pad in Nintendo Switch mode sends
+    // its A on the right and its X on top, so follow the reported labels there;
+    // otherwise A/B and X/Y arrive swapped.
+    const bool nintendo = SDL_GetGamepadButtonLabel(gp, SDL_GAMEPAD_BUTTON_SOUTH) ==
+                          SDL_GAMEPAD_BUTTON_LABEL_B;
+    in.a = SDL_GetGamepadButton(gp, nintendo ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH);
+    in.b = SDL_GetGamepadButton(gp, nintendo ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST);
+    in.x = SDL_GetGamepadButton(gp, nintendo ? SDL_GAMEPAD_BUTTON_NORTH : SDL_GAMEPAD_BUTTON_WEST);
+    in.y = SDL_GetGamepadButton(gp, nintendo ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH);
     in.rb = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
     in.lb = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
     in.start = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_START);
