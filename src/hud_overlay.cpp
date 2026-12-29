@@ -824,11 +824,20 @@ void draw_banner(cairo_t* cr, double x, double y, double w, const char* text, Rg
     g_object_unref(layout);
 }
 
+double hud_y_offset() {
+    static const double off = []() {
+        const char* env = g_getenv("XBOX_DJ_HUD_Y_OFFSET");
+        return (env != nullptr && *env != '\0') ? g_ascii_strtod(env, nullptr) : 0.0;
+    }();
+    return off;
+}
+
 // Box top-left for a layout entry, in Cairo (logical) coordinates.
 void box_pos(const CtrlBox& b, double& x, double& y) {
     const double eff_w = std::max(g_hypr.win_w, 1280.0);
     x = g_hypr.win_x + b.ax * eff_w + b.dx;
-    y = g_hypr.win_y + b.dy + g_window_ay * (g_hypr.win_h - g_window_ref_h) + (g_hide_menubar ? 0.0 : g_menubar_dy);
+    y = g_hypr.win_y + b.dy + g_window_ay * (g_hypr.win_h - g_window_ref_h) +
+        (g_hide_menubar ? 0.0 : g_menubar_dy) + hud_y_offset();
 }
 
 // Center `text` in the box (x, y, w, h). Pango alignment owns the horizontal
@@ -1019,10 +1028,10 @@ void draw_player_focus(cairo_t* cr, const HudState& s, Rgb base_col, const char*
 void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, double banner_y_off) {
     const bool is_4deck = g_show_4decks || g_state.four_deck;
     const double y_adj = g_window_ay * (g_hypr.win_h - g_window_ref_h) +
-                         (g_hide_menubar ? 0.0 : g_menubar_dy);
+                         (g_hide_menubar ? 0.0 : g_menubar_dy) + hud_y_offset();
     if (s.lib_stage == 1 || s.lib_stage == 2 || s.lib_stage == 3) {
         const double side_w = std::min(268.0, g_hypr.win_w * 0.22);
-        const double y = g_hypr.win_y + (is_4deck ? 740.0 : 412.0) + y_adj;
+        const double y = g_hypr.win_y + (is_4deck ? 683.0 : 412.0) + y_adj;
         double x = g_hypr.win_x + 6.0;
         double w = side_w;
         if (s.lib_stage != 1) {

@@ -1,7 +1,9 @@
 #include "midi_out.hpp"
 
 #include <alsa/asoundlib.h>
+#include <poll.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -11,7 +13,8 @@ namespace xboxdj {
 namespace {
 
 constexpr const char* kClientName = "Xbox DJ MIDI";
-constexpr unsigned kPortCaps = SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ;
+constexpr unsigned kPortCaps = SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ |
+                               SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE;
 constexpr unsigned kPortType = SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION;
 
 // alsa-lib 1.2.x containers. Verified on this box: snd_seq_*_malloc works,
@@ -84,7 +87,7 @@ MidiOut::~MidiOut() { close(); }
 bool MidiOut::open(std::string& err) {
     if (seq_ != nullptr) return true;
 
-    int rc = snd_seq_open(&seq_, "default", SND_SEQ_OPEN_OUTPUT, 0);
+    int rc = snd_seq_open(&seq_, "default", SND_SEQ_OPEN_DUPLEX, 0);
     if (rc < 0 || seq_ == nullptr) {
         err = std::string("snd_seq_open: ") + snd_strerror(rc);
         seq_ = nullptr;
@@ -176,6 +179,46 @@ void MidiOut::send_note_off(std::uint8_t channel, std::uint8_t note, std::uint8_
 
 void MidiOut::send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value) {
     emit(SND_SEQ_EVENT_CONTROLLER, channel, cc, value);
+}
+
+bool MidiOut::poll_four_deck_feedback(bool& four_deck_out) {
+    if (seq_ == nullptr) return false;
+    bool got = false;
+    for (;;) {
+        if (snd_seq_event_input_pending(seq_, 0) <= 0) {
+            const int npfds = snd_seq_poll_descriptors_count(seq_, POLLIN);
+            if (npfds <= 0) break;
+            struct pollfd stack_pfds[8];
+            std::vector<struct pollfd> heap_pfds;
+            struct pollfd* pfds = stack_pfds;
+            if (npfds > 8) {
+                heap_pfds.resize(static_cast<std::size_t>(npfds));
+                pfds = heap_pfds.data();
+            }
+            snd_seq_poll_descriptors(seq_, pfds, static_cast<unsigned>(npfds), POLLIN);
+            const int prc = ::poll(pfds, static_cast<nfds_t>(npfds), 0);
+            if (prc <= 0) break;
+            bool has_in = false;
+            for (int i = 0; i < npfds; ++i) {
+                if (pfds[i].revents & POLLIN) {
+                    has_in = true;
+                    break;
+                }
+            }
+            if (!has_in) break;
+            if (snd_seq_event_input_pending(seq_, 1) <= 0) break;
+        }
+        snd_seq_event_t* ev = nullptr;
+        const int rc = snd_seq_event_input(seq_, &ev);
+        if (rc == -EAGAIN || rc < 0 || ev == nullptr) break;
+        if (ev->type == SND_SEQ_EVENT_CONTROLLER &&
+            ev->data.control.channel == 2 &&
+            ev->data.control.param == 126) {
+            four_deck_out = (ev->data.control.value >= 64);
+            got = true;
+        }
+    }
+    return got;
 }
 
 int MidiOut::subscriber_count() const {

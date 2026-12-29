@@ -680,6 +680,7 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
     const std::string mixxx_cfg_path = std::string(home ? home : ".") + "/.mixxx/mixxx.cfg";
     struct stat mixxx_cfg_st{};
     bool mixxx_cfg_st_valid = false;
+    bool live_mixxx_4deck_seen = false;
     bool initial_4deck = false;
     if (four_deck_mode == FourDeckMode::ForceOn) {
         initial_4deck = true;
@@ -855,6 +856,23 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
             }
         }
         if (sim_ptr != nullptr) sim_ptr->drain();
+        {
+            bool fb_4d = false;
+            if (midi.poll_four_deck_feedback(fb_4d) && four_deck_mode == FourDeckMode::Auto) {
+                live_mixxx_4deck_seen = true;
+                if (slots[0].mapper.four_deck() != fb_4d) {
+                    if (!two_player) emit_events(slots[0].mapper.release_all_holds());
+                    slots[0].mapper.set_four_deck(fb_4d);
+                    const char* msg = fb_4d ? "MODE: 1P 4-DECK (Mixxx live)"
+                                            : "MODE: 1P 2-DECK (Mixxx live)";
+                    log.push(msg);
+                    if (verbose) {
+                        std::printf("%s\n", msg);
+                        std::fflush(stdout);
+                    }
+                }
+            }
+        }
         // Real elapsed frame time for nav repeat + knob rate (~16-20 ms).
         const Uint64 now = SDL_GetTicks();
         int dt = static_cast<int>(now - last_tick);
@@ -904,7 +922,7 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
             last_sub_check = now;
             subs = midi.subscriber_count();
         }
-        if (four_deck_mode == FourDeckMode::Auto && now - last_cfg_check >= 1000) {
+        if (four_deck_mode == FourDeckMode::Auto && !live_mixxx_4deck_seen && now - last_cfg_check >= 1000) {
             last_cfg_check = now;
             struct stat st{};
             bool next_4d = false;

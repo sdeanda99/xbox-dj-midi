@@ -127,6 +127,7 @@ check("routing table matches v4.0 4-deck spec exactly (226 rows)",
 // ------------------------------------------------------------------- VM ----
 const jsSrc = fs.readFileSync(JS_PATH, "utf8");
 const calls = [];
+const connections = [];
 const engineState = { loop_enabled: 0, hotcue_1_enabled: 0 };
 const rateState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
 const engine = {
@@ -140,6 +141,18 @@ const engine = {
         if (key === "rate") rateState[group] = value;
     },
     setParameter: (group, key, value) => { calls.push({ fn: "setParameter", args: [group, key, value] }); },
+    makeConnection: (group, key, cb) => {
+        const conn = {
+            group,
+            key,
+            cb,
+            disconnected: false,
+            disconnect: () => { conn.disconnected = true; },
+        };
+        connections.push(conn);
+        calls.push({ fn: "makeConnection", args: [group, key] });
+        return conn;
+    },
     scratchEnable: (...args) => { calls.push({ fn: "scratchEnable", args }); },
     scratchDisable: (...args) => { calls.push({ fn: "scratchDisable", args }); },
     scratchTick: (...args) => { calls.push({ fn: "scratchTick", args }); },
@@ -147,7 +160,10 @@ const engine = {
 const script = {
     toggleControl: (group, key) => { calls.push({ fn: "toggleControl", args: [group, key] }); },
 };
-const sandbox = { engine, script };
+const midi = {
+    sendShortMsg: (s, d1, d2) => { calls.push({ fn: "sendShortMsg", args: [s, d1, d2] }); },
+};
+const sandbox = { engine, script, midi };
 vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
@@ -468,6 +484,46 @@ for (const [name, ok] of FEATURES)
             && anyCall(F("setValue", grp, "hotcue_1_goto", (v) => v === 0))
             && anyCall(F("setValue", grp, "play", (v) => v === 1)));
     }
+}
+
+// ------------------------------------------- live 4-deck feedback pass -----
+{
+    calls.length = 0;
+    connections.length = 0;
+    engineState.show_4decks = 0;
+    sandbox.XboxDJ.init("Xbox DJ MIDI", false);
+    const initConn = connections.find((c) => c.group === "[Skin]" && c.key === "show_4decks");
+    const initMsg = calls.filter((c) => c.fn === "sendShortMsg");
+    const initOk = Boolean(initConn)
+        && initMsg.length === 1
+        && initMsg[0].args[0] === 0xB2
+        && initMsg[0].args[1] === 0x7E
+        && initMsg[0].args[2] === 0;
+
+    calls.length = 0;
+    engineState.show_4decks = 1;
+    if (initConn) initConn.cb(1);
+    const onMsg = calls.filter((c) => c.fn === "sendShortMsg");
+    const onOk = onMsg.length === 1
+        && onMsg[0].args[0] === 0xB2
+        && onMsg[0].args[1] === 0x7E
+        && onMsg[0].args[2] === 127;
+
+    calls.length = 0;
+    engineState.show_4decks = 0;
+    if (initConn) initConn.cb(0);
+    const offMsg = calls.filter((c) => c.fn === "sendShortMsg");
+    const offOk = offMsg.length === 1
+        && offMsg[0].args[0] === 0xB2
+        && offMsg[0].args[1] === 0x7E
+        && offMsg[0].args[2] === 0;
+
+    sandbox.XboxDJ.shutdown();
+    const discOk = Boolean(initConn) && initConn.disconnected === true && sandbox.XboxDJ._show4Conn === null;
+
+    check("live 4-deck feedback init/toggle/shutdown (0xB2 0x7E)",
+        initOk && onOk && offOk && discOk,
+        `init=${initOk} on=${onOk} off=${offOk} disc=${discOk}`);
 }
 
 // ---------------------------------------------------------------- report ---

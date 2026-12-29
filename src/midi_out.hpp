@@ -1,4 +1,4 @@
-// ALSA Sequencer MIDI output: client + port named "Xbox DJ MIDI".
+// ALSA Sequencer MIDI output/feedback: client + port named "Xbox DJ MIDI".
 #pragma once
 
 #include <cstdint>
@@ -32,6 +32,11 @@ public:
     void send_note_on(std::uint8_t channel, std::uint8_t note, std::uint8_t velocity);
     void send_note_off(std::uint8_t channel, std::uint8_t note, std::uint8_t velocity);
     void send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value);
+
+    // Non-blocking drain of incoming ALSA events looking for Mixxx live
+    // 4-deck feedback (channel 2, CC 126 / 0x7E: value >= 64 => 4-deck).
+    // Returns true if at least one matching event was received.
+    bool poll_four_deck_feedback(bool& four_deck_out);
 
     // Number of ports currently subscribed to read from our output port.
     int subscriber_count() const;

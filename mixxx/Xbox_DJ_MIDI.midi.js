@@ -60,9 +60,26 @@ function sameSideOtherGroup(group) {
     return "[Channel2]";
 }
 
-XboxDJ.init = function (id, debugging) {};
+XboxDJ._show4Conn = null;
 
-XboxDJ.shutdown = function () {};
+XboxDJ.init = function (id, debugging) {
+    var sync4 = function (val) {
+        if (typeof midi !== "undefined" && midi && typeof midi.sendShortMsg === "function") {
+            midi.sendShortMsg(0xB2, 0x7E, val ? 127 : 0);
+        }
+    };
+    if (typeof engine.makeConnection === "function") {
+        XboxDJ._show4Conn = engine.makeConnection("[Skin]", "show_4decks", sync4);
+    }
+    sync4(engine.getValue("[Skin]", "show_4decks"));
+};
+
+XboxDJ.shutdown = function () {
+    if (XboxDJ._show4Conn && typeof XboxDJ._show4Conn.disconnect === "function") {
+        XboxDJ._show4Conn.disconnect();
+    }
+    XboxDJ._show4Conn = null;
+};
 
 // ---- Deck buttons -------------------------------------------------------
 
