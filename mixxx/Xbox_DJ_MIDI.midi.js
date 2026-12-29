@@ -1,7 +1,7 @@
-/* Xbox DJ MIDI — Spatial Console v3.9 controller script for Mixxx 2.5.
+/* Xbox DJ MIDI — Spatial Console v4.0 controller script for Mixxx 2.5.
  *
- * 45-node Mixxx LateNight spatial graph (hotcues 1–8), translated by xbox-dj-midi
- * (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
+ * 85-node Mixxx LateNight spatial graph (Decks 1–4, hotcues 1–8), translated
+ * by xbox-dj-midi (SDL3 gamepad -> ALSA Sequencer port "Xbox DJ MIDI").
  *
  * MIDI layout:
  *   Deck 1            = ch 1: NoteOn 0x90 / NoteOff 0x80 / CC 0xB0 ([Channel1])
@@ -30,7 +30,9 @@
  *       any other value applies signed delta (value - 64) / 126.0 to live rate).
  * v3.9: 2-Player B2B + 4-Deck support ([Channel3] ch4, [Channel4] ch5),
  *       same-side drop-cut notes 0x44/0x45 (D1<->D3, D2<->D4), 4-deck scratch.
- *       214 controls, 54 handlers.
+ * v4.0: 1P 4-Deck mode arbitrary-pair drop-cut notes 0x46 (dropCutStopOut),
+ *       0x47 (dropCutStartIn), 0x48 (dropCutStartInHC1) on all 4 decks.
+ *       226 controls, 57 handlers.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -135,6 +137,35 @@ XboxDJ.dropCutSameSideHotcue1 = function (channel, control, value, status, group
             engine.setValue(fromGroup, "reloop_toggle", 0);
         }
         engine.setValue(fromGroup, "play", 0);
+        if (engine.getValue(group, "hotcue_1_enabled")) {
+            engine.setValue(group, "hotcue_1_goto", 1);
+            engine.setValue(group, "hotcue_1_goto", 0);
+        }
+        engine.setValue(group, "play", 1);
+    }
+};
+
+XboxDJ.dropCutStopOut = function (channel, control, value, status, group) {
+    // v4.0 1P 4-Deck arbitrary-pair drop-cut outgoing deck: exit loop + stop.
+    if (isPress(status, value)) {
+        if (engine.getValue(group, "loop_enabled")) {
+            engine.setValue(group, "reloop_toggle", 1);
+            engine.setValue(group, "reloop_toggle", 0);
+        }
+        engine.setValue(group, "play", 0);
+    }
+};
+
+XboxDJ.dropCutStartIn = function (channel, control, value, status, group) {
+    // v4.0 1P 4-Deck arbitrary-pair drop-cut incoming deck: play.
+    if (isPress(status, value)) {
+        engine.setValue(group, "play", 1);
+    }
+};
+
+XboxDJ.dropCutStartInHC1 = function (channel, control, value, status, group) {
+    // v4.0 1P 4-Deck arbitrary-pair drop-cut incoming deck: HC1 + play.
+    if (isPress(status, value)) {
         if (engine.getValue(group, "hotcue_1_enabled")) {
             engine.setValue(group, "hotcue_1_goto", 1);
             engine.setValue(group, "hotcue_1_goto", 0);

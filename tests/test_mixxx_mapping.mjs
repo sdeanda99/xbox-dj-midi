@@ -55,7 +55,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("214 <control> entries", controls.length === 214, `found ${controls.length}`);
+check("226 <control> entries", controls.length === 226, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -63,12 +63,14 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-// Per deck: 14 press notes (incl. cue-play 0x37, syncOff 0x41, dropCut 0x42/0x43,
-// same-side dropCut 0x44/0x45) + 8 hotcue-clear notes + 10 holdables x 2 statuses
-// (cue, hotcue1..8, scratch touch) + 8 CCs = 50.
-// Library: 9. Master: 5. 50*4 + 9 + 5 = 214.
+// Per deck: 17 press notes (incl. cue-play 0x37, syncOff 0x41, dropCut 0x42/0x43,
+// same-side dropCut 0x44/0x45, arbitrary-pair 4D dropCut 0x46/0x47/0x48)
+// + 8 hotcue-clear notes + 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch)
+// + 8 CCs = 53.
+// Library: 9. Master: 5. 53*4 + 9 + 5 = 226.
 const deckRows = (g, sOn, sOff, sCc) => [
-    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37", "0x41", "0x42", "0x43", "0x44", "0x45"].map((m) => [g, sOn, m]),
+    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37",
+        "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48"].map((m) => [g, sOn, m]),
     ...["0x33", "0x34", "0x35", "0x36", "0x3D", "0x3E", "0x3F", "0x40"].map((m) => [g, sOn, m]),
     ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38", "0x39", "0x3A", "0x3B", "0x3C"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
     ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B"].map((m) => [g, sCc, m]),
@@ -88,7 +90,7 @@ const EXPECTED = [
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.9 4-deck spec exactly (214 rows)",
+check("routing table matches v4.0 4-deck spec exactly (226 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -150,6 +152,8 @@ vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
 const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCutHotcue1",
+    "dropCutSameSidePlay", "dropCutSameSideHotcue1",
+    "dropCutStopOut", "dropCutStartIn", "dropCutStartInHC1",
     "hotcue1", "hotcue2", "hotcue3", "hotcue4",
     "hotcue5", "hotcue6", "hotcue7", "hotcue8",
     "hotcue1Clear", "hotcue2Clear", "hotcue3Clear", "hotcue4Clear",
@@ -160,7 +164,7 @@ const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCut
     "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext",
     "libraryFocusTracks", "libraryFocusSidebar", "libraryEnter",
     "libraryMoveLeft", "libraryMoveRight"];
-check("var XboxDJ defined with all 52 handlers",
+check("var XboxDJ defined with all 57 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -432,6 +436,37 @@ for (const [name, ok] of FEATURES)
             && anyCall(F("setParameter", grp, "volume", (v) => Math.abs(v - 100 / 127) < 1e-6))
             && calls.some((c) => c.fn === "toggleControl" && c.args[0] === grp && c.args[1] === "play")
             && Math.abs(rateState[grp] - (0.25 + 1 / 126)) < 1e-9);
+    }
+}
+
+// ------------------------------------------- v4.0 arbitrary-pair drop-cut --
+{
+    engineState.loop_enabled = 1;
+    engineState.hotcue_1_enabled = 1;
+    for (const [grp, ch] of [
+        ["[Channel1]", 0],
+        ["[Channel2]", 1],
+        ["[Channel3]", 3],
+        ["[Channel4]", 4],
+    ]) {
+        calls.length = 0;
+        dispatch({ status: 0x90 | ch, data1: 0x46, data2: 127 });
+        check(`v4.0 dropCutStopOut (0x46) ${grp}`,
+            anyCall(F("setValue", grp, "reloop_toggle", (v) => v === 1))
+            && anyCall(F("setValue", grp, "reloop_toggle", (v) => v === 0))
+            && anyCall(F("setValue", grp, "play", (v) => v === 0)));
+
+        calls.length = 0;
+        dispatch({ status: 0x90 | ch, data1: 0x47, data2: 127 });
+        check(`v4.0 dropCutStartIn (0x47) ${grp}`,
+            anyCall(F("setValue", grp, "play", (v) => v === 1)));
+
+        calls.length = 0;
+        dispatch({ status: 0x90 | ch, data1: 0x48, data2: 127 });
+        check(`v4.0 dropCutStartInHC1 (0x48) ${grp}`,
+            anyCall(F("setValue", grp, "hotcue_1_goto", (v) => v === 1))
+            && anyCall(F("setValue", grp, "hotcue_1_goto", (v) => v === 0))
+            && anyCall(F("setValue", grp, "play", (v) => v === 1)));
     }
 }
 

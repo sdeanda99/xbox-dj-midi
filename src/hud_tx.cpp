@@ -65,21 +65,22 @@ void HudTx::tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
     const int rb_d = mapper.rb_deck();
     const int lb_vol = mapper.knob_value(deck_to_channel(lb_d), 7) * 100 / 127;
     const int rb_vol = mapper.knob_value(deck_to_channel(rb_d), 7) * 100 / 127;
+    const int dual_l_deck = mapper.dual_swap_left_deck() != 0 ? mapper.dual_swap_left_deck() : lb_d;
+    const int dual_r_deck = mapper.dual_swap_right_deck() != 0 ? mapper.dual_swap_right_deck() : rb_d;
     const int dual_cc = mapper.dual_swap_cc();
-    const int dual_left = dual_cc != 0
-        ? mapper.knob_value(deck_to_channel(lb_d), dual_cc) * 100 / 127
-        : lb_vol;
-    const int dual_right = dual_cc != 0
-        ? mapper.knob_value(deck_to_channel(rb_d), dual_cc) * 100 / 127
-        : rb_vol;
+    const int dual_val_cc = dual_cc != 0 ? dual_cc : 7;
+    const int dual_left = mapper.knob_value(deck_to_channel(dual_l_deck), dual_val_cc) * 100 / 127;
+    const int dual_right = mapper.knob_value(deck_to_channel(dual_r_deck), dual_val_cc) * 100 / 127;
 
-    char json[1024];
+    char json[1280];
     std::snprintf(json, sizeof(json),
                   "{\"mode\":\"1p\",\"connected\":%s,\"deck\":%d,\"id\":\"%s\",\"label\":\"%s\","
                   "\"kind\":\"%s\",\"value\":%d,\"pct\":%d,\"xfade\":%d,"
                   "\"x_loop\":%s,\"lib_mode\":%s,\"lib_stage\":%d,\"lib_deck\":%d,"
                   "\"scratch\":%d,\"ovr_deck\":%d,"
                   "\"vol_swap\":%s,\"dual_cc\":%d,\"dual_left\":%d,\"dual_right\":%d,"
+                  "\"dual_l_deck\":%d,\"dual_r_deck\":%d,"
+                  "\"four_deck\":%s,\"left_deck\":%d,\"right_deck\":%d,"
                   "\"lb_deck\":%d,\"rb_deck\":%d,\"lb_vol\":%d,\"rb_vol\":%d,"
                   "\"d1_vol\":%d,\"d2_vol\":%d,"
                   "\"flash\":\"%s\",\"event\":\"%s\","
@@ -93,6 +94,9 @@ void HudTx::tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
                   mapper.scratch_deck(), mapper.override_deck(),
                   mapper.vol_swap_active() ? "true" : "false",
                   dual_cc, dual_left, dual_right,
+                  dual_l_deck, dual_r_deck,
+                  mapper.is_1p_4deck() ? "true" : "false",
+                  mapper.left_deck(), mapper.right_deck(),
                   lb_d, rb_d, lb_vol, rb_vol,
                   mapper.knob_value(0, 7) * 100 / 127,
                   mapper.knob_value(1, 7) * 100 / 127,
@@ -147,23 +151,21 @@ void HudTx::tick_2p(const Mapper& p1, bool p1_ok, const char* p1_flash,
     const int p1_lb = p1.lb_deck(), p1_rb = p1.rb_deck();
     const int p1_lb_vol = p1.knob_value(deck_to_channel(p1_lb), 7) * 100 / 127;
     const int p1_rb_vol = p1.knob_value(deck_to_channel(p1_rb), 7) * 100 / 127;
+    const int p1_dual_l_deck = p1.dual_swap_left_deck() != 0 ? p1.dual_swap_left_deck() : p1_lb;
+    const int p1_dual_r_deck = p1.dual_swap_right_deck() != 0 ? p1.dual_swap_right_deck() : p1_rb;
     const int p1_dual_cc = p1.dual_swap_cc();
-    const int p1_dual_left = p1_dual_cc != 0
-        ? p1.knob_value(deck_to_channel(p1_lb), p1_dual_cc) * 100 / 127
-        : p1_lb_vol;
-    const int p1_dual_right = p1_dual_cc != 0
-        ? p1.knob_value(deck_to_channel(p1_rb), p1_dual_cc) * 100 / 127
-        : p1_rb_vol;
+    const int p1_dual_val_cc = p1_dual_cc != 0 ? p1_dual_cc : 7;
+    const int p1_dual_left = p1.knob_value(deck_to_channel(p1_dual_l_deck), p1_dual_val_cc) * 100 / 127;
+    const int p1_dual_right = p1.knob_value(deck_to_channel(p1_dual_r_deck), p1_dual_val_cc) * 100 / 127;
     const int p2_lb = p2.lb_deck(), p2_rb = p2.rb_deck();
     const int p2_lb_vol = p2.knob_value(deck_to_channel(p2_lb), 7) * 100 / 127;
     const int p2_rb_vol = p2.knob_value(deck_to_channel(p2_rb), 7) * 100 / 127;
+    const int p2_dual_l_deck = p2.dual_swap_left_deck() != 0 ? p2.dual_swap_left_deck() : p2_lb;
+    const int p2_dual_r_deck = p2.dual_swap_right_deck() != 0 ? p2.dual_swap_right_deck() : p2_rb;
     const int p2_dual_cc = p2.dual_swap_cc();
-    const int p2_dual_left = p2_dual_cc != 0
-        ? p2.knob_value(deck_to_channel(p2_lb), p2_dual_cc) * 100 / 127
-        : p2_lb_vol;
-    const int p2_dual_right = p2_dual_cc != 0
-        ? p2.knob_value(deck_to_channel(p2_rb), p2_dual_cc) * 100 / 127
-        : p2_rb_vol;
+    const int p2_dual_val_cc = p2_dual_cc != 0 ? p2_dual_cc : 7;
+    const int p2_dual_left = p2.knob_value(deck_to_channel(p2_dual_l_deck), p2_dual_val_cc) * 100 / 127;
+    const int p2_dual_right = p2.knob_value(deck_to_channel(p2_dual_r_deck), p2_dual_val_cc) * 100 / 127;
 
     char json[2048];
     std::snprintf(json, sizeof(json),
@@ -172,6 +174,7 @@ void HudTx::tick_2p(const Mapper& p1, bool p1_ok, const char* p1_flash,
                   "\"x_loop\":%s,\"lib_mode\":%s,\"lib_stage\":%d,\"lib_deck\":%d,"
                   "\"scratch\":%d,\"ovr_deck\":%d,"
                   "\"vol_swap\":%s,\"dual_cc\":%d,\"dual_left\":%d,\"dual_right\":%d,"
+                  "\"dual_l_deck\":%d,\"dual_r_deck\":%d,"
                   "\"lb_deck\":%d,\"rb_deck\":%d,\"lb_vol\":%d,\"rb_vol\":%d,"
                   "\"d1_vol\":%d,\"d2_vol\":%d,"
                   "\"flash\":\"%s\",\"event\":\"%s\","
@@ -180,6 +183,7 @@ void HudTx::tick_2p(const Mapper& p1, bool p1_ok, const char* p1_flash,
                   "\"x_loop\":%s,\"lib_mode\":%s,\"lib_stage\":%d,\"lib_deck\":%d,"
                   "\"scratch\":%d,\"ovr_deck\":%d,"
                   "\"vol_swap\":%s,\"dual_cc\":%d,\"dual_left\":%d,\"dual_right\":%d,"
+                  "\"dual_l_deck\":%d,\"dual_r_deck\":%d,"
                   "\"lb_deck\":%d,\"rb_deck\":%d,\"lb_vol\":%d,\"rb_vol\":%d,"
                   "\"flash\":\"%s\",\"event\":\"%s\"}}",
                   p1_ok ? "true" : "false", p1.active_deck(),
@@ -191,6 +195,7 @@ void HudTx::tick_2p(const Mapper& p1, bool p1_ok, const char* p1_flash,
                   p1.scratch_deck(), p1.override_deck(),
                   p1.vol_swap_active() ? "true" : "false",
                   p1_dual_cc, p1_dual_left, p1_dual_right,
+                  p1_dual_l_deck, p1_dual_r_deck,
                   p1_lb, p1_rb, p1_lb_vol, p1_rb_vol,
                   p1.knob_value(0, 7) * 100 / 127,
                   p2.knob_value(1, 7) * 100 / 127,
@@ -205,6 +210,7 @@ void HudTx::tick_2p(const Mapper& p1, bool p1_ok, const char* p1_flash,
                   p2.scratch_deck(), p2.override_deck(),
                   p2.vol_swap_active() ? "true" : "false",
                   p2_dual_cc, p2_dual_left, p2_dual_right,
+                  p2_dual_l_deck, p2_dual_r_deck,
                   p2_lb, p2_rb, p2_lb_vol, p2_rb_vol,
                   p2_flash ? p2_flash : "",
                   ev2_active ? event2_.c_str() : "");
