@@ -55,7 +55,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("110 <control> entries", controls.length === 110, `found ${controls.length}`);
+check("214 <control> entries", controls.length === 214, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -63,11 +63,12 @@ check("every entry has group/numeric status+midino/script-binding",
         Number.isInteger(c.midinoNum) && c.scriptBinding));
 
 // Exact routing table: [group, status, midino] — guards against drift.
-// Per deck: 12 press notes (incl. cue-play 0x37, syncOff 0x41, dropCut 0x42/0x43)
-// + 8 hotcue-clear notes + 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch)
-// + 8 CCs = 48. Library: 4 legacy rows + 5 v3.6 rows = 9. Master: 5. 48*2 + 9 + 5 = 110.
+// Per deck: 14 press notes (incl. cue-play 0x37, syncOff 0x41, dropCut 0x42/0x43,
+// same-side dropCut 0x44/0x45) + 8 hotcue-clear notes + 10 holdables x 2 statuses
+// (cue, hotcue1..8, scratch touch) + 8 CCs = 50.
+// Library: 9. Master: 5. 50*4 + 9 + 5 = 214.
 const deckRows = (g, sOn, sOff, sCc) => [
-    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37", "0x41", "0x42", "0x43"].map((m) => [g, sOn, m]),
+    ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37", "0x41", "0x42", "0x43", "0x44", "0x45"].map((m) => [g, sOn, m]),
     ...["0x33", "0x34", "0x35", "0x36", "0x3D", "0x3E", "0x3F", "0x40"].map((m) => [g, sOn, m]),
     ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38", "0x39", "0x3A", "0x3B", "0x3C"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
     ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B"].map((m) => [g, sCc, m]),
@@ -75,6 +76,8 @@ const deckRows = (g, sOn, sOff, sCc) => [
 const EXPECTED = [
     ...deckRows("[Channel1]", "0x90", "0x80", "0xB0"),
     ...deckRows("[Channel2]", "0x91", "0x81", "0xB1"),
+    ...deckRows("[Channel3]", "0x93", "0x83", "0xB3"),
+    ...deckRows("[Channel4]", "0x94", "0x84", "0xB4"),
     ["[Library]", "0x92", "0x2C"], ["[Library]", "0x92", "0x2D"],
     ["[Library]", "0x92", "0x2E"], ["[Library]", "0x92", "0x2F"],
     ["[Library]", "0x92", "0x30"], ["[Library]", "0x92", "0x31"],
@@ -85,12 +88,12 @@ const EXPECTED = [
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v3.7 spec exactly (110 rows)",
+check("routing table matches v3.9 4-deck spec exactly (214 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
 // NoteOff fix: cue + hotcue1..8 must be bound to BOTH NoteOn and NoteOff on
-// every deck, so a release (0x8n) reaches the same handler and clears the key.
+// every deck (1..4), so a release (0x8n) reaches the same handler and clears the key.
 {
     const holdNotes = {
         cue: 0x25, hotcue1: 0x27, hotcue2: 0x28, hotcue3: 0x29, hotcue4: 0x2A,
@@ -98,17 +101,17 @@ check("routing table matches v3.7 spec exactly (110 rows)",
     };
     let dualOK = true;
     for (const [k, note] of Object.entries(holdNotes)) {
-        for (const [sOn, sOff] of [[0x90, 0x80], [0x91, 0x81]]) {
+        for (const [sOn, sOff] of [[0x90, 0x80], [0x91, 0x81], [0x93, 0x83], [0x94, 0x84]]) {
             const on = controls.some((c) => c.key === `XboxDJ.${k}` && c.statusNum === sOn && c.midinoNum === note);
             const off = controls.some((c) => c.key === `XboxDJ.${k}` && c.statusNum === sOff && c.midinoNum === note);
             if (!on || !off) dualOK = false;
         }
     }
-    check("cue + hotcue1..8 dual-bound to NoteOn AND NoteOff (stuck-key fix)", dualOK);
+    check("cue + hotcue1..8 dual-bound to NoteOn AND NoteOff across Decks 1..4", dualOK);
 }
 {
     let scratchOK = true;
-    for (const [sOn, sOff, sCc] of [[0x90, 0x80, 0xB0], [0x91, 0x81, 0xB1]]) {
+    for (const [sOn, sOff, sCc] of [[0x90, 0x80, 0xB0], [0x91, 0x81, 0xB1], [0x93, 0x83, 0xB3], [0x94, 0x84, 0xB4]]) {
         const on = controls.some((c) => c.key === "XboxDJ.scratchTouch" && c.statusNum === sOn && c.midinoNum === 0x38);
         const off = controls.some((c) => c.key === "XboxDJ.scratchTouch" && c.statusNum === sOff && c.midinoNum === 0x38);
         const cc = controls.some((c) => c.key === "XboxDJ.scratchTick" && c.statusNum === sCc && c.midinoNum === 0x0B);
@@ -116,14 +119,14 @@ check("routing table matches v3.7 spec exactly (110 rows)",
         const latchOff = controls.some((c) => c.key === "XboxDJ.cuePlayLatch" && c.midinoNum === 0x37 && c.statusNum === sOff);
         if (!on || !off || !cc || latch.length !== 1 || latchOff) scratchOK = false;
     }
-    check("scratchTouch NoteOn+NoteOff, scratchTick CC 11, cuePlayLatch NoteOn-only", scratchOK);
+    check("scratchTouch NoteOn+NoteOff, scratchTick CC 11, cuePlayLatch NoteOn-only (Decks 1..4)", scratchOK);
 }
 
 // ------------------------------------------------------------------- VM ----
 const jsSrc = fs.readFileSync(JS_PATH, "utf8");
 const calls = [];
 const engineState = { loop_enabled: 0, hotcue_1_enabled: 0 };
-const rateState = { "[Channel1]": 0, "[Channel2]": 0 };
+const rateState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
 const engine = {
     getValue: (group, key) => {
         calls.push({ fn: "getValue", args: [group, key] });
@@ -387,6 +390,49 @@ for (const [name, ok] of FEATURES)
         && d2ClampHi === 1.0
         && d2ClampLo === -1.0,
         `s1=${d2Step1.toFixed(5)} s2=${d2Step2.toFixed(5)} up=${d2Up.toFixed(5)} rst=${d2Reset}`);
+}
+
+// ------------------------------------------- v3.9 4-deck & same-side pass --
+{
+    engineState.loop_enabled = 1;
+    engineState.hotcue_1_enabled = 1;
+    for (const [toGrp, fromGrp, ch] of [
+        ["[Channel1]", "[Channel3]", 0],
+        ["[Channel3]", "[Channel1]", 3],
+        ["[Channel2]", "[Channel4]", 1],
+        ["[Channel4]", "[Channel2]", 4],
+    ]) {
+        calls.length = 0;
+        dispatch({ status: 0x90 | ch, data1: 0x44, data2: 127 });
+        check(`v3.9 same-side DropCutPlay ${fromGrp}->${toGrp}`,
+            anyCall(F("setValue", fromGrp, "reloop_toggle", (v) => v === 1))
+            && anyCall(F("setValue", fromGrp, "play", (v) => v === 0))
+            && anyCall(F("setValue", toGrp, "play", (v) => v === 1)));
+        calls.length = 0;
+        dispatch({ status: 0x90 | ch, data1: 0x45, data2: 127 });
+        check(`v3.9 same-side DropCutHC1 ${fromGrp}->${toGrp}`,
+            anyCall(F("setValue", fromGrp, "play", (v) => v === 0))
+            && anyCall(F("setValue", toGrp, "hotcue_1_goto", (v) => v === 1))
+            && anyCall(F("setValue", toGrp, "play", (v) => v === 1)));
+    }
+    // Deck 3 & Deck 4 scratch, volume, playPause, and relative rate
+    for (const [deck, grp, ch] of [[3, "[Channel3]", 3], [4, "[Channel4]", 4]]) {
+        calls.length = 0;
+        dispatch({ status: 0x90 | ch, data1: 0x38, data2: 127 });
+        dispatch({ status: 0xB0 | ch, data1: 0x0B, data2: 67 });
+        dispatch({ status: 0x80 | ch, data1: 0x38, data2: 0 });
+        dispatch({ status: 0xB0 | ch, data1: 0x07, data2: 100 });
+        dispatch({ status: 0x90 | ch, data1: 0x24, data2: 127 });
+        rateState[grp] = 0.25;
+        dispatch({ status: 0xB0 | ch, data1: 0x0A, data2: 65 });
+        check(`v3.9 Deck ${deck} scratch/vol/play/rate`,
+            calls.some((c) => c.fn === "scratchEnable" && c.args[0] === deck)
+            && calls.some((c) => c.fn === "scratchTick" && c.args[0] === deck && c.args[1] === 3)
+            && calls.some((c) => c.fn === "scratchDisable" && c.args[0] === deck)
+            && anyCall(F("setParameter", grp, "volume", (v) => Math.abs(v - 100 / 127) < 1e-6))
+            && calls.some((c) => c.fn === "toggleControl" && c.args[0] === grp && c.args[1] === "play")
+            && Math.abs(rateState[grp] - (0.25 + 1 / 126)) < 1e-9);
+    }
 }
 
 // ---------------------------------------------------------------- report ---

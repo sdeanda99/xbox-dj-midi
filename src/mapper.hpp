@@ -1,17 +1,19 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.8: 45-node explicit spatial graph (Mixxx LateNight layout,
-// hotcues 1–8) plus single-player pro controls.
+// Spatial Console v3.9: 45-node explicit spatial graph (Mixxx LateNight layout,
+// hotcues 1–8), single-player pro controls, and 2-Player B2B / 4-Deck mode.
 // Left stick = always-on navigator along graph edges; right stick = master
-// knob turner (relative CC 10 tempo/rate lever on D1_RATE / D2_RATE);
+// knob turner (relative CC 10 tempo/rate lever on Deck 1..4);
 // A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
-// Hold X + B = Drop Cut Play other deck / Hold X + A = Drop Cut HC1 + Play;
+// Hold X + B = Drop Cut Play paired deck / Hold X + A = Drop Cut HC1 + Play;
 // Y = Sync + jump cursor to the active deck's Sync node;
 // D-Pad Left/Right, L3, Back = instant zone jumps;
 // Start opens the 3-stage library browser (Tracks -> Sidebar/Deck Pick);
-// LB/RB pure tap = polar-mirror jumps;
+// LB/RB pure tap = polar-mirror jumps (1P) or same-side deck switch (2P:
+//   P1 Left: LB=D3, RB=D1; P2 Right: LB=D2, RB=D4);
 // LB or RB held = off-deck override and vinyl scratch (spin a stick);
-// LB+RB+RightStick = rapid opposite-direction dual-volume lever swap (3x);
+// LB+RB+RightStick = rapid opposite-direction dual swap (default 12x,
+//   full 0..127 range; Hi/Mid/Lo EQ when focused on EQ, Volume elsewhere);
 // LB+RB+R3 = ultimate active-deck reset (Gain & Rate preserved, Sync off);
 // A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
@@ -25,6 +27,45 @@ namespace xboxdj {
 
 // Interactive library browser. Off is the normal console. Start enters Tracks.
 enum class LibraryStage : int { Off = 0, Sidebar = 1, Tracks = 2, DeckPick = 3 };
+
+// Target parameter pair for LB+RB+RightStick rapid opposite-direction swap.
+enum class DualSwapTarget : int { None = 0, Vol = 1, EqHigh = 2, EqMid = 3, EqLow = 4 };
+
+inline constexpr int dual_swap_cc(DualSwapTarget t) {
+    switch (t) {
+    case DualSwapTarget::Vol: return 7;
+    case DualSwapTarget::EqHigh: return 2;
+    case DualSwapTarget::EqMid: return 3;
+    case DualSwapTarget::EqLow: return 4;
+    default: return 0;
+    }
+}
+
+// Player operating mode. Single uses the full 2-deck graph (D1/D2).
+// Left (P1) owns outer-left D3 (LB) and inner-left D1 (RB).
+// Right (P2) owns inner-right D2 (LB) and outer-right D4 (RB).
+enum class PlayerSide : int { Single = 0, Left = 1, Right = 2 };
+
+// 1-based deck (1..4) <-> 0-based MIDI channel (ch 2 is Master / Library).
+inline constexpr int deck_to_channel(int deck) {
+    switch (deck) {
+    case 1: return 0;
+    case 2: return 1;
+    case 3: return 3;
+    case 4: return 4;
+    default: return 0;
+    }
+}
+
+inline constexpr int channel_to_deck(int ch) {
+    switch (ch) {
+    case 0: return 1;
+    case 1: return 2;
+    case 3: return 3;
+    case 4: return 4;
+    default: return 0;
+    }
+}
 
 // One MIDI message produced by the mapper.
 struct MidiEvent {
@@ -88,36 +129,62 @@ struct MapperConfig {
 double deadzone = 0.12;
 double curve = 1.6;
 double relative_step = 0.025;
+double dual_swap_mult = 12.0;    // LB+RB+RightStick swap speed multiplier (~3-4 frames full sweep)
 double nav_threshold = 0.60;     // left-stick deflection that starts navigation
 int nav_initial_delay_ms = 380;  // pause after the first navigation step
 int nav_repeat_ms = 160;         // continuous step interval once repeating
 };
 
-// Loads the JSON config subset {deadzone, curve, relative_step, nav_threshold,
-// nav_initial_delay_ms, nav_repeat_ms} from `path`. Missing file, malformed
-// JSON, or out-of-range values fall back to defaults.
+// Loads the JSON config subset {deadzone, curve, relative_step, dual_swap_mult,
+// nav_threshold, nav_initial_delay_ms, nav_repeat_ms} from `path`. Missing file,
+// malformed JSON, or out-of-range values fall back to defaults.
 MapperConfig load_config(const std::string& path);
 
 class Mapper {
 public:
-explicit Mapper(MapperConfig cfg = {});
+explicit Mapper(MapperConfig cfg = {}, PlayerSide side = PlayerSide::Single);
 
 // Processes one poll frame; returns the MIDI events to send, in order.
 // dt_ms is real elapsed frame time (used for nav repeat + knob rate).
-std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20);
+// library_blocked: true in 2P mode while the other player owns the Library.
+std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20,
+                              bool library_blocked = false);
+
+// Switch between 1P (Single) and 2P (Left/Right) preserving knob latches.
+void set_side(PlayerSide side);
+PlayerSide side() const { return side_; }
+int lb_deck() const;             // Single: 1, Left: 3, Right: 2
+int rb_deck() const;             // Single: 2, Left: 1, Right: 4
+int other_deck(int deck) const;  // paired deck on this controller
+
+// Safely release all active button/hotcue holds and vinyl scratch (e.g. on
+// controller disconnect or mode switch) so Mixxx never keeps stuck notes.
+std::vector<MidiEvent> release_all_holds();
+
+// Shared crossfader helpers (ch 2 CC 8) for 2P sync between controllers.
+double crossfader_value() const { return knobs_[knob_idx(2, 8)].value; }
+int crossfader_sent() const { return knobs_[knob_idx(2, 8)].sent; }
+void sync_crossfader(double value, int sent) {
+    KnobState& k = knobs_[knob_idx(2, 8)];
+    k.value = value;
+    k.sent = sent;
+}
 
 // Spatial state (HUD + self-test).
 NodeId focused() const { return focused_; }
 const Node& focused_node() const { return kNodes[focused_]; }
-int active_deck() const { return active_deck_; } // 1 or 2
+int focused_channel() const;      // effective MIDI channel (0..4) for focused node
+std::string focused_id_str() const; // e.g. "D3_VOL" when Left player is on Deck 3
+std::string focused_label() const;  // e.g. "Vol D3" when Left player is on Deck 3
+int active_deck() const { return active_deck_; } // 1..4
 bool library_mode() const { return library_stage_ != LibraryStage::Off; }
 int library_stage() const { return static_cast<int>(library_stage_); }
 int library_target_deck() const { return library_deck_; }
-// 0 = not scratching, 1 = Deck 1 (LB), 2 = Deck 2 (RB).
+// 0 = not scratching, 1..4 = deck being scratched.
 int scratch_deck() const { return scratch_deck_; }
-// 1 = LB held alone, 2 = RB held alone, 0 = neither or both.
+// Deck targeted by a single held bumper (lb_deck / rb_deck), or 0.
 int override_deck() const {
-return lb_held_ && !rb_held_ ? 1 : rb_held_ && !lb_held_ ? 2 : 0;
+    return lb_held_ && !rb_held_ ? lb_deck() : rb_held_ && !lb_held_ ? rb_deck() : 0;
 }
 bool nav_navigating() const { return nav_active_; } // stick deflected past threshold
 bool button_active() const { return hold_a_.held; } // A held on a [BTN]
@@ -126,7 +193,10 @@ int active_note() const { return hold_a_.note; }   // A-held button note
 bool b_held() const { return hold_b_.held; }    // Loop held (HUD indicator)
 bool y_held() const { return hold_y_.held; }    // Sync held (HUD indicator)
 bool x_held() const { return x_held_; }         // X held (loop-size mode HUD)
-bool vol_swap_active() const { return vol_swap_active_; } // LB+RB dual-volume lever swap
+bool vol_swap_active() const { return dual_swap_target_ == DualSwapTarget::Vol; } // LB+RB dual-volume swap
+bool dual_swap_active() const { return dual_swap_target_ != DualSwapTarget::None; }
+DualSwapTarget dual_swap_target() const { return dual_swap_target_; }
+int dual_swap_cc() const { return xboxdj::dual_swap_cc(dual_swap_target_); }
 // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
 int knob_value(int ch, int cc) const;
 // Last recorded high-level event ("RESET D1", "CLR HC1" ...); "" if none.
@@ -140,7 +210,7 @@ const MapperConfig& config() const { return cfg_; }
 NodeId up_of(NodeId n) const;
 NodeId neighbor(NodeId n, int axis, int sign) const;
 
-void reset(); // re-latch every knob to its node default; cursor -> CROSSFADER
+void reset(); // re-latch every knob to its node default; cursor -> default for side
 
 private:
 struct KnobState {
@@ -160,7 +230,7 @@ double shape_trigger(double t) const; // t in [0, 1]  -> [0, 1]
 void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent);
 void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>& out);
 void emit_loop_size(std::vector<MidiEvent>& out, int sign); // -1 double, +1 halve
-void set_focused(NodeId n); // updates active_deck when the node belongs to a deck
+void set_focused(NodeId n); // updates active_deck in Single mode
 void move_nav(int axis, int sign);
 void reset_nav();
 void pulse_note(std::vector<MidiEvent>& out, int ch, int note);
@@ -173,10 +243,13 @@ void quick_r3(std::vector<MidiEvent>& out);
 void enter_library(std::vector<MidiEvent>& out);
 void emit_library_step(std::vector<MidiEvent>& out, int axis, int sign);
 void emit_cue_play(std::vector<MidiEvent>& out);
+NodeId deck_node(NodeId d1_node, NodeId d2_node) const;
+DualSwapTarget resolve_dual_swap_target() const;
 void record_event(std::string e) { last_event_ = std::move(e); ++event_seq_; }
 static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
 
 MapperConfig cfg_;
+PlayerSide side_ = PlayerSide::Single;
 
 // Cursor + active deck.
 NodeId focused_ = CROSSFADER;
@@ -204,17 +277,17 @@ bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 // LB / RB tap-on-release state: held flags + the LB+RB chord latch that
 // suppresses mirror jumps after an Ultimate Reset (LB+RB+R3).
 // lb_used_ / rb_used_ latch when a new button rises during that bumper hold,
-// so the release does not mirror (or switch library decks).
+// so the release does not mirror (or switch library/same-side decks).
 bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
 bool lb_used_ = false, rb_used_ = false;
-bool vol_swap_active_ = false;
+DualSwapTarget dual_swap_target_ = DualSwapTarget::None;
 
 // 3-stage library browser (Start). Off until Start; Tracks is the entry stage.
 LibraryStage library_stage_ = LibraryStage::Off;
 int library_deck_ = 1;
 bool b_swallowed_ = false; // B rising edge consumed (cue-play or library exit)
 bool y_swallowed_ = false; // Y gated off (library) until release
-// Vinyl scratch while exactly one bumper is held. scratch_deck_ is 0/1/2.
+// Vinyl scratch while exactly one bumper is held. scratch_deck_ is 0 or 1..4.
 // scratch_stick_ is 0 none, 1 left stick, 2 right stick.
 int scratch_deck_ = 0;
 int scratch_stick_ = 0;
@@ -232,11 +305,12 @@ bool prev_x_ = false, prev_y_ = false;
 bool prev_start_ = false, prev_back_ = false, prev_l3_ = false;
 bool prev_dpad_left_ = false, prev_dpad_right_ = false;
 
-// Latched knob state, indexed by ch*16+cc (ch 0..2, cc 0..15).
-std::array<KnobState, 3 * 16> knobs_{};
+// Latched knob state, indexed by ch*16+cc (ch 0..4, cc 0..15).
+// ch 0=D1, ch 1=D2, ch 2=Master/Lib, ch 3=D3, ch 4=D4.
+std::array<KnobState, 5 * 16> knobs_{};
 
-// Fractional delta accumulators for relative CC 10 tempo/rate (ch 0..1).
-std::array<double, 2> rate_accum_{0.0, 0.0};
+// Fractional delta accumulators for relative CC 10 tempo/rate (indexed by ch 0..4).
+std::array<double, 5> rate_accum_{0.0, 0.0, 0.0, 0.0, 0.0};
 
 // Telemetry: last high-level event string + monotonically increasing counter.
 std::string last_event_;

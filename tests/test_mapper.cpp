@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <queue>
@@ -1554,32 +1555,34 @@ static void test_v34() {
     check(xboxdj::kNodeCount == 45, "v3.6 has 45 nodes");
 }
 
-// v3.7: LB+RB+RightStick dual-volume lever swap (3x rate) and X+B/X+A drop-cut combos.
+// v3.7: LB+RB+RightStick dual-volume lever swap (default 12x rate) and X+B/X+A drop-cut combos.
 static void test_v37() {
     Mapper m;
-    // Focus a non-volume knob (HiEq D1) and verify LB+RB+RStick does NOT turn it,
+    // Focus a non-volume, non-EQ knob (Gain D1) and verify LB+RB+RStick does NOT turn it,
     // freezes Left Stick nav & X-loop sizing, and drives D1_VOL/D2_VOL oppositely.
-    check(walk_to(m, xboxdj::D1_EQ_HIGH), "v37 walk to HiEq D1");
-    const int hi0 = m.knob_value(0, 2);
+    check(walk_to(m, xboxdj::D1_GAIN), "v37 walk to Gain D1");
+    const int gain0 = m.knob_value(0, 1);
     const int d1_0 = m.knob_value(0, 7); // 100
     const int d2_0 = m.knob_value(1, 7); // 100
-    // 1. Horizontal right: D2_VOL rises, D1_VOL drops at 3x rate (~9.5 units/frame).
+    // 1. Horizontal right: D2_VOL rises, D1_VOL drops at 12x rate (~38.1 units/frame).
     GamepadInput g;
     g.lb = true;
     g.rb = true;
     g.rightx = 1.0f;
     g.leftx = -1.0f; // must be frozen
     auto evs = run_col(m, g, 3);
-    check(m.vol_swap_active(), "vol_swap_active() true while LB+RB held");
-    check(m.focused() == xboxdj::D1_EQ_HIGH, "LB+RB freezes Left Stick nav");
-    check(m.knob_value(0, 2) == hi0 && cc_values(evs, 0, 2).empty(),
-          "LB+RB does not turn focused HiEq knob");
+    check(m.vol_swap_active() && m.dual_swap_target() == xboxdj::DualSwapTarget::Vol &&
+              m.dual_swap_cc() == 7,
+          "vol_swap_active() true while LB+RB held on non-EQ node");
+    check(m.focused() == xboxdj::D1_GAIN, "LB+RB freezes Left Stick nav");
+    check(m.knob_value(0, 1) == gain0 && cc_values(evs, 0, 1).empty(),
+          "LB+RB does not turn focused Gain knob");
     const int d1_h = m.knob_value(0, 7);
     const int d2_h = m.knob_value(1, 7);
-    // 3 frames * 0.025 * 127 * 3 = 28.575 units: D1 drops ~29, D2 clamps at 127.
-    check(d1_h < d1_0 - 20 && d2_h == 127 && d2_h > d2_0 &&
+    // 3 frames * 0.025 * 127 * 12 = 114.3 units: D1 drops from 100 to 0, D2 clamps at 127.
+    check(d1_h == 0 && d2_h == 127 && d1_h < d1_0 && d2_h > d2_0 &&
               !cc_values(evs, 0, 7).empty() && !cc_values(evs, 1, 7).empty(),
-          "LB+RB+RightStick right lowers D1_VOL (3x rate) and raises D2_VOL");
+          "LB+RB+RightStick right slams D1_VOL to 0 (12x rate) and D2_VOL to 127");
     // 2. Vertical up while active deck 1: raises D1_VOL, lowers D2_VOL.
     g = GamepadInput{};
     g.lb = true;
@@ -1595,8 +1598,9 @@ static void test_v37() {
     // Vertical up while active deck 2: raises D2_VOL, lowers D1_VOL.
     g = GamepadInput{};
     run_col(m, g, 1); // release bumpers (chord suppresses mirror)
-    check(!m.vol_swap_active(), "vol_swap_active() false after bumper release");
-    check(m.focused() == xboxdj::D1_EQ_HIGH, "LB+RB release suppresses mirror jump");
+    check(!m.vol_swap_active() && !m.dual_swap_active(),
+          "vol_swap_active() false after bumper release");
+    check(m.focused() == xboxdj::D1_GAIN, "LB+RB release suppresses mirror jump");
     ensure_deck(m, 2);
     const int d1_pre2 = m.knob_value(0, 7);
     const int d2_pre2 = m.knob_value(1, 7);
@@ -1743,8 +1747,489 @@ static void test_v38_relative_rate() {
     }
 }
 
+// v3.9: 2-Player B2B + 4-Deck mode (P1 Left: LB=D3 / RB=D1; P2 Right: LB=D2 / RB=D4).
+static void test_v39_2p_4deck() {
+    Mapper p1(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Left);
+    Mapper p2(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Right);
+
+    // 1. Initial sides, active decks, labels, and MIDI channels.
+    check(p1.side() == xboxdj::PlayerSide::Left && p1.active_deck() == 1 &&
+              p1.focused() == xboxdj::D1_VOL && p1.focused_channel() == 0 &&
+              p1.focused_id_str() == "D1_VOL" && p1.lb_deck() == 3 && p1.rb_deck() == 1,
+          "v39 P1 starts on D1_VOL (ch0), LB=D3, RB=D1");
+    check(p2.side() == xboxdj::PlayerSide::Right && p2.active_deck() == 2 &&
+              p2.focused() == xboxdj::D2_VOL && p2.focused_channel() == 1 &&
+              p2.focused_id_str() == "D2_VOL" && p2.lb_deck() == 2 && p2.rb_deck() == 4,
+          "v39 P2 starts on D2_VOL (ch1), LB=D2, RB=D4");
+
+    // 2. Side isolation: P1 cannot cross right into D2 or down into Crossfader.
+    {
+        GamepadInput g;
+        g.leftx = 1.0f;
+        run_col(p1, g, 3);
+        check(p1.focused() == xboxdj::D1_VOL, "v39 P1 clamped from crossing right into D2");
+        g = GamepadInput{};
+        g.lefty = 1.0f;
+        run_col(p1, g, 3);
+        check(p1.focused() == xboxdj::D1_VOL, "v39 P1 clamped from crossing down into Crossfader");
+        run_col(p1, GamepadInput{}, 1);
+    }
+
+    // 3. P2 side isolation + clean bridge over Master panel (D2_EQ_HIGH <-> D2_CUE).
+    {
+        GamepadInput g;
+        g.leftx = -1.0f;
+        run_col(p2, g, 3);
+        check(p2.focused() == xboxdj::D2_VOL, "v39 P2 clamped from crossing left into D1");
+        run_col(p2, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.leftx = 1.0f; // D2_VOL -> D2_EQ_LOW
+        run_col(p2, g, 1);
+        check(p2.focused() == xboxdj::D2_EQ_LOW, "v39 P2 steps right D2_VOL -> D2_EQ_LOW");
+        run_col(p2, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.leftx = 1.0f; // D2_EQ_LOW -> bridges over Master -> D2_PLAY
+        run_col(p2, g, 1);
+        check(p2.focused() == xboxdj::D2_PLAY, "v39 P2 bridges right over Master to D2_PLAY");
+        run_col(p2, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.lefty = -1.0f; // D2_PLAY -> D2_CUE
+        run_col(p2, g, 1);
+        check(p2.focused() == xboxdj::D2_CUE, "v39 P2 steps up to D2_CUE");
+        run_col(p2, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.leftx = -1.0f; // D2_CUE -> bridges over Master -> D2_EQ_HIGH
+        run_col(p2, g, 1);
+        check(p2.focused() == xboxdj::D2_EQ_HIGH, "v39 P2 bridges left over Master to D2_EQ_HIGH");
+        run_col(p2, GamepadInput{}, 1);
+    }
+
+    // 4. LB/RB same-side deck switch with focus preservation & ch3/ch4 MIDI emission.
+    {
+        // P1 navigates to D1_EQ_LOW, taps LB -> switches to D3 keeping relative EQ_LOW focus.
+        GamepadInput g;
+        g.leftx = -1.0f;
+        run_col(p1, g, 1);
+        check(p1.focused() == xboxdj::D1_EQ_LOW, "v39 P1 on D1_EQ_LOW before LB tap");
+        run_col(p1, GamepadInput{}, 1);
+
+        g = GamepadInput{};
+        g.lb = true;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1); // release LB -> tap
+        check(p1.active_deck() == 3 && p1.focused() == xboxdj::D1_EQ_LOW &&
+                  p1.focused_channel() == 3 && p1.focused_id_str() == "D3_EQ_LOW" &&
+                  p1.focused_label() == "LoEq D3",
+              "v39 P1 LB tap switches to D3 (ch3) preserving EQ_LOW focus");
+
+        // Turning knob emits on ch 3 (Deck 3), leaving ch 0 (Deck 1) untouched.
+        const int d1_lo0 = p1.knob_value(0, 4);
+        g = GamepadInput{};
+        g.righty = -1.0f;
+        auto evs = run_col(p1, g, 3);
+        check(!cc_values(evs, 3, 4).empty() && cc_values(evs, 0, 4).empty() &&
+                  p1.knob_value(0, 4) == d1_lo0 && p1.knob_value(3, 4) > 64,
+              "v39 P1 knob turn on D3 emits ch3 CC4 without touching D1 ch0");
+        run_col(p1, GamepadInput{}, 1);
+
+        // Tap RB -> switches back to D1 (ch0) preserving EQ_LOW focus.
+        g = GamepadInput{};
+        g.rb = true;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1);
+        check(p1.active_deck() == 1 && p1.focused() == xboxdj::D1_EQ_LOW &&
+                  p1.focused_channel() == 0 && p1.focused_id_str() == "D1_EQ_LOW",
+              "v39 P1 RB tap switches back to D1 (ch0) preserving EQ_LOW focus");
+
+        // P2 on D2_EQ_HIGH: tap RB -> switches to D4 (ch4) preserving EQ_HIGH focus.
+        g = GamepadInput{};
+        g.rb = true;
+        run_col(p2, g, 1);
+        run_col(p2, GamepadInput{}, 1);
+        check(p2.active_deck() == 4 && p2.focused() == xboxdj::D2_EQ_HIGH &&
+                  p2.focused_channel() == 4 && p2.focused_id_str() == "D4_EQ_HIGH" &&
+                  p2.focused_label() == "HiEq D4",
+              "v39 P2 RB tap switches to D4 (ch4) preserving EQ_HIGH focus");
+
+        // P2 turns HiEq on D4 -> emits ch4 CC2 without touching ch1.
+        g = GamepadInput{};
+        g.righty = -1.0f;
+        auto ev2 = run_col(p2, g, 3);
+        check(!cc_values(ev2, 4, 2).empty() && cc_values(ev2, 1, 2).empty(),
+              "v39 P2 knob turn on D4 emits ch4 CC2 without touching D2 ch1");
+        run_col(p2, GamepadInput{}, 1);
+
+        // P2 taps LB -> switches back to D2 (ch1).
+        g = GamepadInput{};
+        g.lb = true;
+        run_col(p2, g, 1);
+        run_col(p2, GamepadInput{}, 1);
+        check(p2.active_deck() == 2 && p2.focused_channel() == 1 &&
+                  p2.focused_id_str() == "D2_EQ_HIGH",
+              "v39 P2 LB tap switches back to D2 (ch1) preserving EQ_HIGH focus");
+    }
+
+    // 5. Mid-hold NoteOff safety & release_all_holds() on disconnect.
+    {
+        // P1 jumps M2 -> Play, steps up -> Cue, holds A (ch0 note 37), then release_all_holds.
+        GamepadInput g;
+        g.dpad_right = true;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.lefty = -1.0f;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1);
+        check(p1.focused() == xboxdj::D1_CUE, "v39 P1 on D1_CUE");
+        g = GamepadInput{};
+        g.a = true;
+        auto on = run_col(p1, g, 1);
+        check(count_note(on, MidiEvent::Type::NoteOn, 0, 37) == 1 && p1.button_active(),
+              "v39 P1 A hold emits ch0 note 37 NoteOn");
+        // Tap LB mid-hold -> switches to D3, then release A -> NoteOff MUST go to ch0!
+        g.lb = true;
+        run_col(p1, g, 1);
+        g.lb = false;
+        run_col(p1, g, 1);
+        check(p1.active_deck() == 3, "v39 P1 switched to D3 while holding A");
+        g.a = false;
+        auto off = run_col(p1, g, 1);
+        check(count_note(off, MidiEvent::Type::NoteOff, 0, 37) == 1 &&
+                  count_note(off, MidiEvent::Type::NoteOff, 3, 37) == 0,
+              "v39 mid-hold deck switch still sends NoteOff to original ch0");
+
+        // Hold A on D3_CUE (ch3 note 37), then disconnect via release_all_holds().
+        g = GamepadInput{};
+        g.a = true;
+        auto on3 = run_col(p1, g, 1);
+        check(count_note(on3, MidiEvent::Type::NoteOn, 3, 37) == 1, "v39 P1 A on D3_CUE emits ch3 note 37");
+        auto rel = p1.release_all_holds();
+        check(count_note(rel, MidiEvent::Type::NoteOff, 3, 37) == 1 && !p1.button_active(),
+              "v39 release_all_holds() flushes ch3 note 37 NoteOff cleanly");
+    }
+
+    // 6. Same-side dual-volume swap (LB+RB+RightStick) & same-side drop-cut (X+B / X+A).
+    {
+        // P1 vol swap: LB=D3 (ch3), RB=D1 (ch0). Stick right raises D1 (ch0), lowers D3 (ch3).
+        GamepadInput g;
+        g.lb = true;
+        g.rb = true;
+        g.rightx = 1.0f;
+        auto ev1 = run_col(p1, g, 3);
+        check(!cc_values(ev1, 0, 7).empty() && !cc_values(ev1, 3, 7).empty() &&
+                  cc_values(ev1, 1, 7).empty() && cc_values(ev1, 4, 7).empty(),
+              "v39 P1 LB+RB+RStick swaps D3(ch3) <-> D1(ch0) without touching P2");
+        run_col(p1, GamepadInput{}, 1);
+
+        // P2 vol swap: move off D2_EQ_HIGH (to D2_VOL via M1) so LB+RB targets volume.
+        // LB=D2 (ch1), RB=D4 (ch4). Stick right raises D4 (ch4), lowers D2 (ch1).
+        g = GamepadInput{};
+        g.dpad_left = true;
+        run_col(p2, g, 1);
+        run_col(p2, GamepadInput{}, 1);
+        g = GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        g.rightx = 1.0f;
+        auto ev2 = run_col(p2, g, 3);
+        check(!cc_values(ev2, 1, 7).empty() && !cc_values(ev2, 4, 7).empty() &&
+                  cc_values(ev2, 0, 7).empty() && cc_values(ev2, 3, 7).empty(),
+              "v39 P2 LB+RB+RStick swaps D2(ch1) <-> D4(ch4) without touching P1");
+        run_col(p2, GamepadInput{}, 1);
+
+        // P1 same-side Drop Cut (X+B from D3 -> D1): emits ch3 CC7=0, ch0 CC7=100, ch0 note 68, NO xfade CC8.
+        p1.sync_crossfader(30.0, 30);
+        g = GamepadInput{};
+        g.x = true;
+        run_col(p1, g, 1);
+        g.b = true;
+        auto dc1 = run_col(p1, g, 1);
+        check(p1.active_deck() == 1 && p1.knob_value(3, 7) == 0 && p1.knob_value(0, 7) == 100 &&
+                  count_note(dc1, MidiEvent::Type::NoteOn, 0, 68) == 1 &&
+                  cc_values(dc1, 2, 8).empty() && p1.crossfader_sent() == 30,
+              "v39 P1 X+B drop-cuts D3->D1 with note 68 and leaves crossfader untouched");
+        run_col(p1, GamepadInput{}, 1);
+
+        // P2 same-side Drop Cut HC1 (X+A from D2 -> D4): emits ch1 CC7=0, ch4 CC7=100, ch4 note 69, NO xfade CC8.
+        g = GamepadInput{};
+        g.x = true;
+        run_col(p2, g, 1);
+        g.a = true;
+        auto dc2 = run_col(p2, g, 1);
+        check(p2.active_deck() == 4 && p2.knob_value(1, 7) == 0 && p2.knob_value(4, 7) == 100 &&
+                  count_note(dc2, MidiEvent::Type::NoteOn, 4, 69) == 1 &&
+                  cc_values(dc2, 2, 8).empty(),
+              "v39 P2 X+A drop-cuts D2->D4 with note 69 and leaves crossfader untouched");
+        run_col(p2, GamepadInput{}, 1);
+    }
+
+    // 7. Bumper-hold scratch & LB+RB+R3 Ultimate Reset on D3/D4.
+    {
+        // P1 holds LB (=D3) + spins right stick -> scratch on ch3 note 56 + CC11.
+        GamepadInput g;
+        g.lb = true;
+        g.rightx = 1.0f;
+        auto s1 = run_col(p1, g, 1);
+        g.rightx = 0.0f;
+        g.righty = -1.0f; // CCW quarter turn
+        auto s2 = run_col(p1, g, 1);
+        check(p1.scratch_deck() == 3 && count_note(s1, MidiEvent::Type::NoteOn, 3, 56) == 1 &&
+                  !cc_values(s2, 3, 11).empty(),
+              "v39 P1 LB+spin scratches D3 on ch3 note 56 / CC11");
+        auto s3 = run_col(p1, GamepadInput{}, 1);
+        check(p1.scratch_deck() == 0 && count_note(s3, MidiEvent::Type::NoteOff, 3, 56) == 1,
+              "v39 P1 LB release ends D3 scratch on ch3 note 56 NoteOff");
+
+        // P2 on D4: LB+RB+R3 resets D4 (ch4 CCs 2,3,4,5=64, 7=100 + note 65 syncOff).
+        g = GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        run_col(p2, g, 1);
+        g.r3 = true;
+        auto rst = run_col(p2, g, 1);
+        check(count_note(rst, MidiEvent::Type::NoteOn, 4, 65) == 1 &&
+                  p2.knob_value(4, 7) == 100 && p2.last_event() == "RESET D4",
+              "v39 P2 LB+RB+R3 resets D4 (ch4) and emits syncOff");
+        run_col(p2, GamepadInput{}, 1);
+    }
+
+    // 8. Shared Library mutex & same-side DeckPick (P1: D3/D1, P2: D2/D4).
+    {
+        GamepadInput st;
+        st.start = true;
+        auto e1 = p1.update(st, 20, false);
+        check(p1.library_mode() && count_note(e1, MidiEvent::Type::NoteOn, 2, 48) == 1,
+              "v39 P1 Start enters shared Library");
+        // P2 tries Start while P1 owns Library -> blocked with LIB BUSY, zero MIDI.
+        auto e2 = p2.update(st, 20, true);
+        check(!p2.library_mode() && e2.empty() && p2.last_event() == "LIB BUSY",
+              "v39 P2 Start blocked while P1 owns Library (LIB BUSY)");
+        p2.update(GamepadInput{}, 20, true);
+        // P2 D-Pad Up also blocked while P1 owns Library.
+        GamepadInput up;
+        up.dpad_up = true;
+        auto e2u = p2.update(up, 20, true);
+        check(e2u.empty() && p2.last_event() == "LIB BUSY",
+              "v39 P2 D-Pad Up blocked while P1 owns Library");
+        p2.update(GamepadInput{}, 20, true);
+
+        // P1 presses A -> DeckPick, taps LB -> D3, presses A -> loads D3 (ch3 note 44) & exits.
+        p1.update(GamepadInput{}, 20, false);
+        GamepadInput a;
+        a.a = true;
+        p1.update(a, 20, false);
+        check(p1.library_stage() == 3, "v39 P1 enters DeckPick stage");
+        p1.update(GamepadInput{}, 20, false);
+        GamepadInput lb;
+        lb.lb = true;
+        p1.update(lb, 20, false);
+        p1.update(GamepadInput{}, 20, false);
+        check(p1.library_target_deck() == 3, "v39 P1 DeckPick LB selects D3");
+        auto load3 = p1.update(a, 20, false);
+        check(!p1.library_mode() && p1.active_deck() == 3 &&
+                  count_note(load3, MidiEvent::Type::NoteOn, 3, 44) == 1 &&
+                  p1.last_event() == "LOAD D3",
+              "v39 P1 DeckPick A loads D3 (ch3 note 44) and releases Library mutex");
+        p1.update(GamepadInput{}, 20, false);
+
+        // Now P2 can enter Library, pick D4 via RB, and load D4 (ch4 note 44).
+        p2.update(st, 20, false);
+        check(p2.library_mode(), "v39 P2 enters Library after P1 releases lock");
+        p2.update(GamepadInput{}, 20, false);
+        p2.update(a, 20, false);
+        p2.update(GamepadInput{}, 20, false);
+        GamepadInput rb;
+        rb.rb = true;
+        p2.update(rb, 20, false);
+        p2.update(GamepadInput{}, 20, false);
+        check(p2.library_target_deck() == 4, "v39 P2 DeckPick RB selects D4");
+        auto load4 = p2.update(a, 20, false);
+        check(!p2.library_mode() && p2.active_deck() == 4 &&
+                  count_note(load4, MidiEvent::Type::NoteOn, 4, 44) == 1 &&
+                  p2.last_event() == "LOAD D4",
+              "v39 P2 DeckPick A loads D4 (ch4 note 44)");
+        p2.update(GamepadInput{}, 20, false);
+    }
+
+    // 9. Shared LT/RT crossfader stays enabled & conflict-free between P1 and P2.
+    {
+        double xf_val = 64.0;
+        int xf_sent = 64;
+        p1.sync_crossfader(xf_val, xf_sent);
+        p2.sync_crossfader(xf_val, xf_sent);
+        GamepadInput g1;
+        g1.lt = 1.0f;
+        auto ev1 = p1.update(g1, 20, false);
+        xf_val = p1.crossfader_value();
+        xf_sent = p1.crossfader_sent();
+        p2.sync_crossfader(xf_val, xf_sent);
+        auto ev2_idle = p2.update(GamepadInput{}, 20, false);
+        check(!cc_values(ev1, 2, 8).empty() && xf_sent < 64 &&
+                  cc_values(ev2_idle, 2, 8).empty() && p2.crossfader_sent() == xf_sent,
+              "v39 P1 LT moves shared crossfader left and idle P2 does not fight it");
+        GamepadInput g2;
+        g2.rt = 1.0f;
+        auto ev2 = p2.update(g2, 20, false);
+        check(!cc_values(ev2, 2, 8).empty() && p2.crossfader_sent() > xf_sent,
+              "v39 P2 RT nudges shared crossfader right from P1's live position");
+    }
+
+    // 10. Clean fallback set_side(Single) preserves latched knobs.
+    {
+        const int d1_vol = p1.knob_value(0, 7);
+        p1.set_side(xboxdj::PlayerSide::Single);
+        check(p1.side() == xboxdj::PlayerSide::Single && p1.active_deck() == 1 &&
+                  p1.knob_value(0, 7) == d1_vol,
+              "v39 set_side(Single) falls back cleanly from D3->D1 preserving knobs");
+    }
+}
+
+static void test_dual_eq_swap() {
+    struct BandCase {
+        xboxdj::NodeId d1_node;
+        xboxdj::NodeId d2_node;
+        xboxdj::DualSwapTarget target;
+        int cc;
+        const char* name;
+    };
+    const BandCase bands[] = {
+        {xboxdj::D1_EQ_HIGH, xboxdj::D2_EQ_HIGH, xboxdj::DualSwapTarget::EqHigh, 2, "HiEq"},
+        {xboxdj::D1_EQ_MID, xboxdj::D2_EQ_MID, xboxdj::DualSwapTarget::EqMid, 3, "MidEq"},
+        {xboxdj::D1_EQ_LOW, xboxdj::D2_EQ_LOW, xboxdj::DualSwapTarget::EqLow, 4, "LoEq"},
+    };
+
+    // 1P mode: verify each EQ band (from both D1 and D2 focus) swaps oppositely across full
+    // 0..127 range at 12x rate without touching Vol (CC 7) or the other EQ bands, freezes
+    // nav/X-loop, suppresses mirror, and keeps LB+RB+R3 Ultimate Reset intact.
+    for (const auto& b : bands) {
+        Mapper m;
+        check(walk_to(m, b.d1_node), std::string("eq-swap walk to ") + b.name + " D1");
+        // Both start at 64 (middle). Flicking right drives D1 64->0 and D2 64->127.
+        GamepadInput g;
+        g.lb = true;
+        g.rb = true;
+        g.rightx = 1.0f;
+        g.leftx = -1.0f; // nav must stay frozen
+        auto evs = run_col(m, g, 3);
+        check(m.dual_swap_active() && !m.vol_swap_active() &&
+                  m.dual_swap_target() == b.target && m.dual_swap_cc() == b.cc,
+              std::string("eq-swap target active for ") + b.name);
+        check(m.focused() == b.d1_node,
+              std::string("eq-swap freezes Left Stick nav on ") + b.name);
+        check(m.knob_value(0, b.cc) == 0 && m.knob_value(1, b.cc) == 127 &&
+                  !cc_values(evs, 0, b.cc).empty() && !cc_values(evs, 1, b.cc).empty(),
+              std::string("eq-swap horizontal right flips ") + b.name + " D1 64->0 and D2 64->127");
+        check(cc_values(evs, 0, 7).empty() && cc_values(evs, 1, 7).empty(),
+              std::string("eq-swap ") + b.name + " does not touch Vol CC 7");
+        for (int other_cc : {2, 3, 4}) {
+            if (other_cc == b.cc) continue;
+            check(cc_values(evs, 0, other_cc).empty() && cc_values(evs, 1, other_cc).empty(),
+                  std::string("eq-swap ") + b.name + " does not touch other EQ CC");
+        }
+        // Flick left: full opposite reversal D1 0->127 and D2 127->0.
+        g.rightx = -1.0f;
+        auto ev_back = run_col(m, g, 4);
+        check(m.knob_value(0, b.cc) == 127 && m.knob_value(1, b.cc) == 0 &&
+                  !cc_values(ev_back, 0, b.cc).empty() && !cc_values(ev_back, 1, b.cc).empty(),
+              std::string("eq-swap horizontal left flips ") + b.name + " D1 0->127 and D2 127->0");
+        // Vertical down on D1: lowers active deck (D1 127->0) and raises D2 (0->127).
+        g.rightx = 0.0f;
+        g.righty = 1.0f;
+        auto ev_down = run_col(m, g, 4);
+        check(m.knob_value(0, b.cc) == 0 && m.knob_value(1, b.cc) == 127 &&
+                  !cc_values(ev_down, 0, b.cc).empty() && !cc_values(ev_down, 1, b.cc).empty(),
+              std::string("eq-swap D1 vertical down lowers D1->0 and raises D2->127 on ") + b.name);
+        // Release bumpers -> chord suppresses mirror jump.
+        run_col(m, GamepadInput{}, 1);
+        check(!m.dual_swap_active() && m.focused() == b.d1_node,
+              std::string("eq-swap release clears state and suppresses mirror on ") + b.name);
+
+        // From D2 focus (currently D1=0, D2=127): vertical down lowers D2->0, raises D1->127,
+        // then vertical up raises D2->127, lowers D1->0.
+        check(walk_to(m, b.d2_node), std::string("eq-swap walk to ") + b.name + " D2");
+        g = GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        g.righty = 1.0f;
+        g.x = true;
+        g.lefty = -1.0f;
+        auto ev2 = run_col(m, g, 4);
+        check(count_note(ev2, MidiEvent::Type::NoteOn, 1, 48) == 0,
+              std::string("eq-swap freezes X loop sizing on ") + b.name);
+        check(m.knob_value(1, b.cc) == 0 && m.knob_value(0, b.cc) == 127 &&
+                  !cc_values(ev2, 0, b.cc).empty() && !cc_values(ev2, 1, b.cc).empty(),
+              std::string("eq-swap D2 vertical down lowers D2->0 and raises D1->127 on ") + b.name);
+        g.righty = -1.0f;
+        run_col(m, g, 4);
+        check(m.knob_value(1, b.cc) == 127 && m.knob_value(0, b.cc) == 0,
+              std::string("eq-swap D2 vertical up raises D2->127 and lowers D1->0 on ") + b.name);
+        // LB+RB+R3 still performs Ultimate Reset on active deck (D2).
+        g.r3 = true;
+        auto rst = run_col(m, g, 1);
+        check(count_note(rst, MidiEvent::Type::NoteOn, 1, 65) == 1 && m.last_event() == "RESET D2",
+              std::string("eq-swap preserves LB+RB+R3 reset on ") + b.name);
+        run_col(m, GamepadInput{}, 1);
+    }
+
+    // Filter stays on Vol Swap fallback (only Hi/Mid/Lo EQ opt into dual EQ swap).
+    {
+        Mapper m;
+        check(walk_to(m, xboxdj::D1_FILTER), "eq-swap walk to Filter D1");
+        GamepadInput g;
+        g.lb = true;
+        g.rb = true;
+        g.rightx = 1.0f;
+        auto evs = run_col(m, g, 2);
+        check(m.vol_swap_active() && m.dual_swap_cc() == 7 &&
+                  cc_values(evs, 0, 5).empty() && !cc_values(evs, 0, 7).empty(),
+              "Filter focus still falls back to Vol Swap");
+    }
+
+    // 2P mode: P1 swaps D3(ch3)<->D1(ch0) on LoEq (full 0..127),
+    //          P2 swaps D2(ch1)<->D4(ch4) on HiEq (full 0..127).
+    {
+        Mapper p1(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Left);
+        Mapper p2(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Right);
+        check(walk_to(p1, xboxdj::D1_EQ_LOW), "eq-swap 2P P1 walk to D1_EQ_LOW");
+        check(walk_to(p2, xboxdj::D2_EQ_HIGH), "eq-swap 2P P2 walk to D2_EQ_HIGH");
+        GamepadInput g;
+        g.lb = true;
+        g.rb = true;
+        g.rightx = 1.0f;
+        auto e1 = run_col(p1, g, 3); // D3 64->0, D1 64->127
+        auto e2 = run_col(p2, g, 3); // D2 64->0, D4 64->127
+        check(p1.dual_swap_cc() == 4 && p1.knob_value(3, 4) == 0 && p1.knob_value(0, 4) == 127 &&
+                  !cc_values(e1, 3, 4).empty() && !cc_values(e1, 0, 4).empty() &&
+                  cc_values(e1, 1, 4).empty() && cc_values(e1, 4, 4).empty(),
+              "eq-swap 2P P1 swaps D3(ch3)->0 <-> D1(ch0)->127 LoEq without touching P2");
+        check(p2.dual_swap_cc() == 2 && p2.knob_value(1, 2) == 0 && p2.knob_value(4, 2) == 127 &&
+                  !cc_values(e2, 1, 2).empty() && !cc_values(e2, 4, 2).empty() &&
+                  cc_values(e2, 0, 2).empty() && cc_values(e2, 3, 2).empty(),
+              "eq-swap 2P P2 swaps D2(ch1)->0 <-> D4(ch4)->127 HiEq without touching P1");
+    }
+
+    // Config loader reads dual_swap_mult and rejects invalid values.
+    {
+        const std::string path =
+            (std::filesystem::temp_directory_path() / "test_dual_swap_cfg.json").string();
+        {
+            std::ofstream f(path);
+            f << "{\"dual_swap_mult\": 8.5}\n";
+        }
+        auto cfg = xboxdj::load_config(path);
+        check(std::fabs(cfg.dual_swap_mult - 8.5) < 1e-9, "load_config reads dual_swap_mult");
+        {
+            std::ofstream f(path);
+            f << "{\"dual_swap_mult\": 0}\n";
+        }
+        auto cfg_bad = xboxdj::load_config(path);
+        check(std::fabs(cfg_bad.dual_swap_mult - 12.0) < 1e-9,
+              "load_config ignores invalid dual_swap_mult <= 0");
+    }
+}
+
 int main() {
-    std::printf("Spatial Console v3.8 mapper tests\n");
+    std::printf("Spatial Console v3.9 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -1763,6 +2248,8 @@ int main() {
     test_v34();
     test_v37();
     test_v38_relative_rate();
+    test_v39_2p_4deck();
+    test_dual_eq_swap();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

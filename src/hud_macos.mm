@@ -145,7 +145,7 @@ int udp_socket() {
 }
 
 void on_udp(int fd) {
-    char buf[2048];
+    char buf[4096];
     for (;;) {
         const ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
         if (n <= 0) break;

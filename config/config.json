@@ -2,6 +2,7 @@
   "deadzone": 0.12,
   "curve": 1.6,
   "relative_step": 0.025,
+  "dual_swap_mult": 12.0,
   "nav_threshold": 0.60,
   "nav_initial_delay_ms": 380,
   "nav_repeat_ms": 160

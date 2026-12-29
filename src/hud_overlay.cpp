@@ -360,7 +360,7 @@ gboolean on_tick(gpointer) {
 
 gboolean on_udp(GIOChannel* src, GIOCondition, gpointer) {
     const gint fd = g_io_channel_unix_get_fd(src);
-    char buf[1024];
+    char buf[4096];
     for (;;) {
         const ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
         if (n <= 0) break; // EAGAIN or closed: keep watching

@@ -68,18 +68,27 @@ def step_selftest_capture():
         [BRIDGE, "--self-test", "--wait-subscriber-ms", "5000", "--delay-ms", "10"],
         stdout=log, stderr=subprocess.STDOUT, text=True)
 
-    # Wait for the ALSA port to appear.
+    # Wait for this self-test process's own ALSA port to appear (avoids colliding
+    # with an already-running live xbox-dj-midi session).
     deadline = time.time() + 15
-    port_up = False
+    target_port = None
+    pid_pat = re.compile(rf"client (\d+): 'Xbox DJ MIDI' \[type=user,pid={proc.pid}\]")
     while time.time() < deadline:
         if proc.poll() is not None:
             break
-        listing = [BRIDGE, "--check-device"] if MAC else ["aconnect", "-l"]
-        if "Xbox DJ MIDI" in sh(listing).stdout:
-            port_up = True
-            break
-        time.sleep(0.2)
-    record("ALSA port 'Xbox DJ MIDI' appears", port_up)
+        if MAC:
+            # CoreMIDI sources carry no PID: stop any live bridge before running this.
+            if "Xbox DJ MIDI" in sh([BRIDGE, "--check-device"]).stdout:
+                target_port = PORT_SPEC
+                break
+        else:
+            m = pid_pat.search(sh(["aconnect", "-l"]).stdout)
+            if m:
+                target_port = f"{m.group(1)}:0"
+                break
+        time.sleep(0.1)
+    port_up = target_port is not None
+    record("ALSA port 'Xbox DJ MIDI' appears", port_up, target_port or "")
     if not port_up:
         proc.kill()
         proc.wait()
@@ -87,7 +96,7 @@ def step_selftest_capture():
         return []
 
     # Attach the capture (self-test waits up to 5 s for a subscriber).
-    cap = subprocess.Popen([DUMP] if MAC else ["aseqdump", "-p", PORT_SPEC],
+    cap = subprocess.Popen([DUMP] if MAC else ["aseqdump", "-p", target_port],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     time.sleep(0.7)
 
