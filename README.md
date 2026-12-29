@@ -23,7 +23,23 @@ Xbox controller --USB--> 1a34:f517 dongle --> SDL3 gamepad
              Mixxx 2.5 (Xbox DJ MIDI preset)
 ```
 
-## Quick start
+## macOS
+
+```bash
+scripts/install-macos.sh      # dependencies, build, config, Mixxx mapping
+scripts/xbox-dj-start-macos   # HUD + Mixxx + bridge
+```
+
+On macOS the bridge publishes a CoreMIDI virtual source (not an ALSA port) and
+`xbox-dj-hud` is a click-through Cocoa overlay that follows the Mixxx window.
+Its box layout is `config/hud_layout.macos.json`, measured on Mixxx 2.6.1
+LateNight; run `XBOX_DJ_HUD_SHOW_ALL=1 build/xbox-dj-hud` to outline every box
+when recalibrating. If Mixxx asks to lower its security settings to load Audio
+Units, you can cancel: the mapping does not use them. In Mixxx, open
+*Preferences -> Controllers -> Xbox DJ MIDI*, load the *Xbox DJ MIDI* mapping
+and enable it.
+
+## Quick start (Linux)
 
 ```bash
 # one-time system setup (installs Mixxx + udev rule; asks for sudo)

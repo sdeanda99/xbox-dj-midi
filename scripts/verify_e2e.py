@@ -21,8 +21,10 @@ import sys
 import tempfile
 import time
 
-ROOT = "/home/slientbob/Projects/xbox-dj-midi"
-BRIDGE = os.path.expanduser("~/.local/bin/xbox-dj-midi")
+MAC = sys.platform == "darwin"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BRIDGE = f"{ROOT}/build/xbox-dj-midi"
+DUMP = f"{ROOT}/build/xbox-dj-mididump"
 MJS = f"{ROOT}/tests/test_mixxx_mapping.mjs"
 PORT_SPEC = "Xbox DJ MIDI:Xbox DJ MIDI"
 
@@ -72,7 +74,8 @@ def step_selftest_capture():
     while time.time() < deadline:
         if proc.poll() is not None:
             break
-        if "Xbox DJ MIDI" in sh(["aconnect", "-l"]).stdout:
+        listing = [BRIDGE, "--check-device"] if MAC else ["aconnect", "-l"]
+        if "Xbox DJ MIDI" in sh(listing).stdout:
             port_up = True
             break
         time.sleep(0.2)
@@ -84,7 +87,7 @@ def step_selftest_capture():
         return []
 
     # Attach the capture (self-test waits up to 5 s for a subscriber).
-    cap = subprocess.Popen(["aseqdump", "-p", PORT_SPEC],
+    cap = subprocess.Popen([DUMP] if MAC else ["aseqdump", "-p", PORT_SPEC],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     time.sleep(0.7)
 

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# macOS launcher: HUD overlay + Mixxx + the MIDI bridge (foreground).
+# q or Ctrl-C stops the bridge; the HUD, and Mixxx if this script started it,
+# stop with it. Extra arguments are forwarded to xbox-dj-midi.
+set -u
+BUILD="$(cd "$(dirname "$0")/.." && pwd)/build"
+BRIDGE="$BUILD/xbox-dj-midi"
+[[ -x "$BRIDGE" ]] || { echo "error: build first (scripts/install-macos.sh)" >&2; exit 1; }
+
+HUD_PID="" LAUNCHER_PID="" STARTED_MIXXX=0
+pgrep -x Mixxx >/dev/null || STARTED_MIXXX=1
+
+cleanup() {
+    [[ -n "$LAUNCHER_PID" ]] && kill "$LAUNCHER_PID" 2>/dev/null
+    [[ -n "$HUD_PID" ]] && kill "$HUD_PID" 2>/dev/null
+    # A normal quit, so Mixxx saves its settings.
+    [[ "$STARTED_MIXXX" == 1 ]] && pgrep -x Mixxx >/dev/null \
+        && osascript -e 'quit app "Mixxx"' >/dev/null 2>&1
+}
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap cleanup EXIT
+
+if [[ -x "$BUILD/xbox-dj-hud" ]]; then
+    "$BUILD/xbox-dj-hud" > "${TMPDIR:-/tmp}/xbox-dj-hud.log" 2>&1 &
+    HUD_PID=$!
+fi
+
+# Mixxx lists MIDI devices at startup, so open it after the port exists.
+if [[ "$STARTED_MIXXX" == 1 ]]; then
+    ( sleep 1; open -a Mixxx ) &
+    LAUNCHER_PID=$!
+else
+    echo "note: Mixxx is already running; restart it if 'Xbox DJ MIDI' is not listed."
+fi
+
+"$BRIDGE" --monitor "$@"

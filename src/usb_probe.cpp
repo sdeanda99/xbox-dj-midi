@@ -2,6 +2,11 @@
 
 #include <SDL3/SDL.h>
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#endif
+
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -15,8 +20,43 @@ namespace {
 
 constexpr const char* kDongleVendor = "1a34";  // American Megatrends / Xbox-compatible receiver
 constexpr const char* kDongleProduct = "f517"; // idle / receiver-update mode PID
+#ifndef __APPLE__
 constexpr const char* kUdevRule = "/etc/udev/rules.d/99-xbox-dj-dongle.rules";
+#endif
 
+#ifdef __APPLE__
+int io_int(io_object_t dev, CFStringRef key) {
+    int v = -1;
+    CFTypeRef ref = IORegistryEntryCreateCFProperty(dev, key, kCFAllocatorDefault, 0);
+    if (ref != nullptr) {
+        if (CFGetTypeID(ref) == CFNumberGetTypeID())
+            CFNumberGetValue(static_cast<CFNumberRef>(ref), kCFNumberIntType, &v);
+        CFRelease(ref);
+    }
+    return v;
+}
+
+void scan_usb_iokit(ProbeReport& report) {
+    io_iterator_t it = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"),
+                                     &it) != KERN_SUCCESS)
+        return;
+    while (const io_object_t dev = IOIteratorNext(it)) {
+        char ids[16];
+        std::snprintf(ids, sizeof(ids), "%04x:%04x", io_int(dev, CFSTR("idVendor")),
+                      io_int(dev, CFSTR("idProduct")));
+        io_name_t name = {};
+        IORegistryEntryGetName(dev, name);
+        report.usb.push_back({"usb", std::string(ids) + " '" + name + "'"});
+        if (std::string(ids) == std::string(kDongleVendor) + ":" + kDongleProduct)
+            report.dongle_present = true;
+        IOObjectRelease(dev);
+    }
+    IOObjectRelease(it);
+}
+#endif
+
+#ifndef __APPLE__
 std::string read_first_line(const std::string& path) {
     FILE* f = std::fopen(path.c_str(), "r");
     if (f == nullptr) return {};
@@ -26,6 +66,7 @@ std::string read_first_line(const std::string& path) {
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     return out;
 }
+
 
 void scan_dev_input(ProbeReport& report) {
     DIR* dir = :: opendir("/dev/input");
@@ -80,6 +121,8 @@ void scan_usb_sysfs(ProbeReport& report) {
     :: closedir(dir);
 }
 
+#endif // !__APPLE__
+
 void scan_sdl_gamepads(ProbeReport& report) {
     if (!SDL_WasInit(SDL_INIT_GAMEPAD)) return;
     int count = 0;
@@ -102,12 +145,25 @@ void scan_sdl_gamepads(ProbeReport& report) {
 ProbeReport probe_devices(bool use_sdl) {
     ProbeReport report;
     if (use_sdl) scan_sdl_gamepads(report);
+#ifdef __APPLE__
+    scan_usb_iokit(report);
+#else
     scan_dev_input(report);
     scan_hidraw(report);
     scan_usb_sysfs(report);
     report.udev_rule_present = :: access(kUdevRule, R_OK) == 0;
+#endif
 
     report.idle_mode = report.dongle_present && report.gamepads.empty();
+
+#ifdef __APPLE__
+    if (report.gamepads.empty()) {
+        report.guidance =
+            "No gamepad found. Plug in the controller or its USB receiver (or pair it over\n"
+            "Bluetooth), power it on, then re-run:  xbox-dj-midi --check-device";
+    }
+    return report;
+#endif
 
     if (report.idle_mode) {
         report.guidance =
@@ -146,6 +202,7 @@ std::string format_probe_report(const ProbeReport& report) {
         for (const auto& g : report.gamepads) os << "  [" << g.path << "] " << g.detail << "\n";
     }
 
+#ifndef __APPLE__
     os << "/dev/input (" << report.js.size() << " js, " << report.events.size() << " event):\n";
     for (const auto& d : report.js) os << "  " << d.path << " — " << d.detail << "\n";
     for (const auto& d : report.events) os << "  " << d.path << " — " << d.detail << "\n";
@@ -158,13 +215,19 @@ std::string format_probe_report(const ProbeReport& report) {
         for (const auto& d : report.hidraw) os << "  " << d.path << " — " << d.detail << "\n";
     }
 
-    os << "USB devices (/sys/bus/usb/devices, " << report.usb.size() << "):\n";
+#endif
+    os << "USB devices (" << report.usb.size() << "):\n";
     if (report.usb.empty()) {
         os << "  (none)\n";
     } else {
         for (const auto& d : report.usb) os << "  " << d.path << " — " << d.detail << "\n";
     }
 
+#ifdef __APPLE__
+    if (!report.guidance.empty()) os << "\nGuidance:\n" << report.guidance << "\n";
+    else os << "\nStatus: healthy — gamepad surfaced.\n";
+    return os.str();
+#endif
     os << "Xbox DJ dongle 1a34:f517: " << (report.dongle_present ? "PRESENT" : "not found") << "\n";
     os << "Idle mode suspected:     " << (report.idle_mode ? "YES" : "no") << "\n";
     os << "udev rule installed:     " << (report.udev_rule_present ? "yes" : "NO") << "\n";

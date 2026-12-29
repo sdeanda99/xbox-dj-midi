@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <cerrno>
+#include <fcntl.h>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -223,8 +224,10 @@ struct SimUdp {
     bool fresh = false;
     Uint64 last_ms = 0;
     bool open(const std::string& host, int port, std::string& err) {
-        fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0) { err = "socket"; return false; }
+        ::fcntl(fd, F_SETFL, O_NONBLOCK);
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
         int yes = 1;
         ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
         sockaddr_in addr{};
@@ -373,14 +376,18 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                     const char* gamepad_name, int subscriber_count, int client, int port) {
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
-    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.7 -> ALSA -> Mixxx\033[0m  ");
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.7 -> %s -> Mixxx\033[0m  ", xboxdj::MidiOut::kBackend);
     if (mapper.active_deck() == 1)
         std::printf("\033[1m\033[42m\033[30m ACTIVE DECK: D1 \033[0m");
     else
         std::printf("\033[1m\033[45m\033[37m ACTIVE DECK: D2 \033[0m");
     std::printf("\n");
-    std::printf("ALSA: \033[32mXbox DJ MIDI\033[0m (%d:%d) subs:%d   Gamepad: %s%s%s\n",
-                client, port, subscriber_count,
+    const std::string subs_text = xboxdj::MidiOut::kKnowsSubscribers
+        ? "(" + std::to_string(client) + ":" + std::to_string(port) + ") subs:" +
+              std::to_string(subscriber_count)
+        : "(virtual source)";
+    std::printf("%s: \033[32mXbox DJ MIDI\033[0m %s   Gamepad: %s%s%s\n",
+                xboxdj::MidiOut::kBackend, subs_text.c_str(),
                 gamepad_ok ? "\033[32m" : "\033[33m", gamepad_name,
                 gamepad_ok ? "\033[0m" : " (waiting...)");
     // Navigation badge (left stick is always on) + B/Y/X hold indicators.
@@ -597,7 +604,7 @@ int run_check_device() {
     const bool sdl_ok = SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS);
     const auto report = xboxdj::probe_devices(sdl_ok);
     std::printf("%s", xboxdj::format_probe_report(report).c_str());
-    std::printf("\nALSA sequencer ports:\n");
+    std::printf("\n%s MIDI ports:\n", xboxdj::MidiOut::kBackend);
     const auto ports = xboxdj::MidiOut::list_ports();
     bool found = false;
     for (const auto& p : ports) {
@@ -605,7 +612,8 @@ int run_check_device() {
                     p.readable ? " [readable]" : "");
         if (p.name == "Xbox DJ MIDI" && p.readable) {
             found = true;
-            std::printf("    -> subscribers: %d\n", xboxdj::MidiOut::count_subscribers(p.client, p.port));
+            if (xboxdj::MidiOut::kKnowsSubscribers)
+                std::printf("    -> subscribers: %d\n", xboxdj::MidiOut::count_subscribers(p.client, p.port));
         }
     }
     if (!found) std::printf("  (no 'Xbox DJ MIDI' port — is the translator running?)\n");
@@ -674,11 +682,11 @@ int main(int argc, char** argv) {
         xboxdj::MidiOut midi;
         std::string err;
         if (!midi.open(err)) {
-            std::fprintf(stderr, "Failed to open ALSA sequencer port 'Xbox DJ MIDI': %s\n", err.c_str());
+            std::fprintf(stderr, "Failed to open %s MIDI port 'Xbox DJ MIDI': %s\n",
+                         xboxdj::MidiOut::kBackend, err.c_str());
             return 1;
         }
-        std::fprintf(stderr, "ALSA port ready: Xbox DJ MIDI (client %d, port %d)\n",
-                     midi.client_id(), midi.port_id());
+        std::fprintf(stderr, "%s port ready: Xbox DJ MIDI\n", xboxdj::MidiOut::kBackend);
         const int rc = run_monitor(midi, mode == Mode::Verbose,
                                    sim_udp ? sim_host : std::string(),
                                    sim_udp ? sim_port : 0);

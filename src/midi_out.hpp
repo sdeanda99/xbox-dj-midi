@@ -1,12 +1,15 @@
-// ALSA Sequencer MIDI output: client + port named "Xbox DJ MIDI".
+// MIDI output named "Xbox DJ MIDI": an ALSA Sequencer port on Linux
+// (midi_out.cpp), a CoreMIDI virtual source on macOS (midi_out_coremidi.cpp).
 #pragma once
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#ifndef __APPLE__
 struct _snd_seq; // opaque
 typedef struct _snd_seq snd_seq_t;
+#endif
 
 namespace xboxdj {
 
@@ -19,6 +22,14 @@ struct SeqPortInfo {
 
 class MidiOut {
 public:
+    // CoreMIDI does not report who is listening to a virtual source.
+#ifdef __APPLE__
+    static constexpr bool kKnowsSubscribers = false;
+    static constexpr const char* kBackend = "CoreMIDI";
+#else
+    static constexpr bool kKnowsSubscribers = true;
+    static constexpr const char* kBackend = "ALSA";
+#endif
     MidiOut() = default;
     ~MidiOut();
     MidiOut(const MidiOut&) = delete;
@@ -43,7 +54,11 @@ public:
 
     int client_id() const { return client_; }
     int port_id() const { return port_; }
+#ifdef __APPLE__
+    bool is_open() const { return source_ != 0; }
+#else
     bool is_open() const { return seq_ != nullptr; }
+#endif
 
     std::uint64_t events_sent() const { return events_sent_; }
     std::uint64_t send_errors() const { return send_errors_; }
@@ -51,7 +66,12 @@ public:
 private:
     void emit(std::uint8_t event_type, std::uint8_t channel, std::uint8_t a, std::uint8_t b);
 
+#ifdef __APPLE__
+    std::uint32_t midi_client_ = 0; // MIDIClientRef
+    std::uint32_t source_ = 0;      // MIDIEndpointRef
+#else
     snd_seq_t* seq_ = nullptr;
+#endif
     int client_ = -1;
     int port_ = -1;
     std::uint64_t events_sent_ = 0;
