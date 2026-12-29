@@ -1,7 +1,11 @@
-// MIDI output named "Xbox DJ MIDI": an ALSA Sequencer port on Linux
-// (midi_out.cpp), a CoreMIDI virtual source on macOS (midi_out_coremidi.cpp).
+// MIDI output and feedback named "Xbox DJ MIDI": an ALSA Sequencer port on
+// Linux (midi_out.cpp), a CoreMIDI virtual source and destination on macOS
+// (midi_out_coremidi.cpp).
 #pragma once
 
+#ifdef __APPLE__
+#include <atomic>
+#endif
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -44,6 +48,11 @@ public:
     void send_note_off(std::uint8_t channel, std::uint8_t note, std::uint8_t velocity);
     void send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value);
 
+    // Non-blocking drain of incoming MIDI events looking for Mixxx live
+    // 4-deck feedback (channel 2, CC 126 / 0x7E: value >= 64 => 4-deck).
+    // Returns true if at least one matching event was received.
+    bool poll_four_deck_feedback(bool& four_deck_out);
+
     // Number of ports currently subscribed to read from our output port.
     int subscriber_count() const;
     // Same, for an arbitrary port (opens a transient handle; used by --check-device).
@@ -69,6 +78,8 @@ private:
 #ifdef __APPLE__
     std::uint32_t midi_client_ = 0; // MIDIClientRef
     std::uint32_t source_ = 0;      // MIDIEndpointRef
+    std::uint32_t destination_ = 0; // MIDIEndpointRef Mixxx sends feedback to
+    std::atomic<int> four_deck_feedback_{-1}; // -1 none pending, else 0 / 1
 #else
     snd_seq_t* seq_ = nullptr;
 #endif

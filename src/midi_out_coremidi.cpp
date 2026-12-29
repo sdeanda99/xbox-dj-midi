@@ -1,5 +1,5 @@
-// macOS backend of MidiOut: a CoreMIDI virtual source named "Xbox DJ MIDI".
-// Mixxx (and any other app) sees it as a MIDI input device.
+// macOS backend of MidiOut: a CoreMIDI virtual source and destination named
+// "Xbox DJ MIDI". Mixxx pairs them by name into one device with input and output.
 #include "midi_out.hpp"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -44,6 +44,32 @@ bool MidiOut::open(std::string& err) {
         return false;
     }
     source_ = source;
+
+    // Mixxx reports the live 4-deck skin state here (channel 2, CC 126). The
+    // callback runs on a CoreMIDI thread, so it only stores an atomic.
+    std::atomic<int>* feedback = &four_deck_feedback_;
+    MIDIEndpointRef destination = 0;
+    rc = MIDIDestinationCreateWithProtocol(
+        client, CFSTR("Xbox DJ MIDI"), kMIDIProtocol_1_0, &destination,
+        ^(const MIDIEventList* list, void*) {
+            const MIDIEventPacket* packet = &list->packet[0];
+            for (UInt32 p = 0; p < list->numPackets; ++p) {
+                for (UInt32 w = 0; w < packet->wordCount; ++w) {
+                    const UInt32 word = packet->words[w];
+                    // MIDI 1.0 channel voice, any group: B2 7E vv
+                    if ((word >> 28) == 0x2u && ((word >> 16) & 0xFF) == 0xB2u &&
+                        ((word >> 8) & 0x7F) == 126u)
+                        feedback->store((word & 0x7F) >= 64 ? 1 : 0);
+                }
+                packet = MIDIEventPacketNext(packet);
+            }
+        });
+    if (rc != noErr) {
+        err = "MIDIDestinationCreateWithProtocol: OSStatus " + std::to_string(rc);
+        close();
+        return false;
+    }
+    destination_ = destination;
     client_ = 0;
     port_ = 0;
     err.clear();
@@ -51,6 +77,8 @@ bool MidiOut::open(std::string& err) {
 }
 
 void MidiOut::close() {
+    if (destination_ != 0) MIDIEndpointDispose(destination_);
+    destination_ = 0;
     if (source_ != 0) MIDIEndpointDispose(source_);
     if (midi_client_ != 0) MIDIClientDispose(midi_client_);
     source_ = 0;
@@ -88,6 +116,13 @@ void MidiOut::send_note_off(std::uint8_t channel, std::uint8_t note, std::uint8_
 
 void MidiOut::send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value) {
     emit(0xB0, channel, cc, value);
+}
+
+bool MidiOut::poll_four_deck_feedback(bool& four_deck_out) {
+    const int value = four_deck_feedback_.exchange(-1);
+    if (value < 0) return false;
+    four_deck_out = value != 0;
+    return true;
 }
 
 int MidiOut::subscriber_count() const { return 0; }
