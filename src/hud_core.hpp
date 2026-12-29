@@ -36,11 +36,23 @@ struct Rgb {
     double r, g, b;
 };
 constexpr Rgb kCyan  {0x22 / 255.0, 0xd3 / 255.0, 0xee / 255.0}; // #22d3ee D1
+constexpr Rgb kBlue  {0.22, 0.56, 1.00};                         // electric blue D3
 constexpr Rgb kOrange{0xfb / 255.0, 0x92 / 255.0, 0x3c / 255.0}; // #fb923c D2
+constexpr Rgb kAmber {1.00, 0.82, 0.15};                         // gold/yellow D4
 constexpr Rgb kPurple{0xa7 / 255.0, 0x8b / 255.0, 0xfa / 255.0}; // #a78bfa master
 constexpr Rgb kGreen {0x4a / 255.0, 0xde / 255.0, 0x80 / 255.0}; // #4ade80 A/B/Y
 constexpr Rgb kRed   {0xf8 / 255.0, 0x71 / 255.0, 0x71 / 255.0}; // #f87171 CLR HC*
 constexpr Rgb kGold  {0xfa / 255.0, 0xcc / 255.0, 0x15 / 255.0}; // #facc15 RESET
+
+Rgb deck_color(int deck) {
+    switch (deck) {
+    case 1: return kCyan;
+    case 3: return kBlue;
+    case 2: return kOrange;
+    case 4: return kAmber;
+    default: return kPurple;
+    }
+}
 
 unsigned long long now_ms() {
     return static_cast<unsigned long long>(g_get_monotonic_time() / 1000);
@@ -77,6 +89,11 @@ struct HudState {
     int dual_right = 100;
     int lb_deck = 1;
     int rb_deck = 2;
+    int dual_l_deck = 1;
+    int dual_r_deck = 2;
+    bool four_deck = false;
+    int left_deck = 1;
+    int right_deck = 2;
     int lb_vol = 100;
     int rb_vol = 100;
     int d1_vol = 100;
@@ -144,8 +161,13 @@ void parse_player_fields(const char* json, HudState& st, int dflt_lb, int dflt_r
     st.scratch = json_int(json, "scratch", 0);
     st.ovr_deck = json_int(json, "ovr_deck", 0);
     st.vol_swap = json_bool(json, "vol_swap");
+    st.four_deck = json_bool(json, "four_deck");
+    st.left_deck = json_int(json, "left_deck", 1);
+    st.right_deck = json_int(json, "right_deck", 2);
     st.lb_deck = json_int(json, "lb_deck", dflt_lb);
     st.rb_deck = json_int(json, "rb_deck", dflt_rb);
+    st.dual_l_deck = json_int(json, "dual_l_deck", st.lb_deck);
+    st.dual_r_deck = json_int(json, "dual_r_deck", st.rb_deck);
     st.d1_vol = json_int(json, "d1_vol", st.d1_vol);
     st.d2_vol = json_int(json, "d2_vol", st.d2_vol);
     st.lb_vol = json_int(json, "lb_vol", st.d1_vol);
@@ -283,7 +305,7 @@ bool load_layout_into(const std::string& path,
 }
 
 const CtrlBox* find_box(const std::string& id) {
-    const bool use_4 = g_show_4decks && !g_layout_4deck.empty();
+    const bool use_4 = (g_show_4decks || g_state.four_deck) && !g_layout_4deck.empty();
     if (use_4) {
         auto it = g_layout_4deck.find(id);
         if (it != g_layout_4deck.end()) return &it->second;
@@ -602,10 +624,7 @@ void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, 
     }
     const bool left_on = lib_deck == left_deck;
     const bool right_on = lib_deck == right_deck;
-    auto deck_col = [](int d) -> Rgb {
-        return (d == 1 || d == 3) ? kCyan : (d == 2 || d == 4) ? kOrange : kPurple;
-    };
-    const Rgb stroke = left_on ? deck_col(left_deck) : right_on ? deck_col(right_deck) : kPurple;
+    const Rgb stroke = left_on ? deck_color(left_deck) : right_on ? deck_color(right_deck) : kPurple;
 
     rounded_rect(cr, mx, my, cw, ch, 12.0);
     cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.94);
@@ -647,8 +666,71 @@ void draw_deck_picker(cairo_t* cr, double pane_x, double pane_y, double pane_w, 
     };
     const std::string l_lbl = "DECK " + std::to_string(left_deck);
     const std::string r_lbl = "DECK " + std::to_string(right_deck);
-    pill(px0, l_lbl.c_str(), left_on, deck_col(left_deck));
-    pill(px0 + pill_w + gap, r_lbl.c_str(), right_on, deck_col(right_deck));
+    pill(px0, l_lbl.c_str(), left_on, deck_color(left_deck));
+    pill(px0 + pill_w + gap, r_lbl.c_str(), right_on, deck_color(right_deck));
+
+    paint_centered(cr, "Sans 9",
+                   "Left Stick / LB / RB: Pick Deck  |  A: Load  |  B: Back",
+                   mx + 8.0, my + ch - 24.0, cw - 16.0, 16.0, 0.82, 0.84, 0.88, 1.0);
+}
+
+// 4-deck picker card centered on the tracks pane for 1P 4-Deck mode.
+void draw_deck_picker_4deck(cairo_t* cr, double pane_x, double pane_y, double pane_w, double pane_h,
+                            int lib_deck) {
+    double cw = 520.0;
+    double ch = 112.0;
+    if (pane_w < cw) cw = std::max(120.0, pane_w);
+    if (pane_h < ch) ch = std::max(48.0, pane_h);
+    double mx = pane_x + (pane_w - cw) / 2.0;
+    double my = pane_y + (pane_h - ch) / 2.0;
+    if (g_hypr.mon_w_log > 0) {
+        mx = std::clamp(mx, 3.0, std::max(3.0, g_hypr.mon_w_log - cw - 3.0));
+        my = std::clamp(my, 3.0, std::max(3.0, g_hypr.mon_h_log - ch - 3.0));
+    }
+    const Rgb stroke = deck_color(lib_deck);
+
+    rounded_rect(cr, mx, my, cw, ch, 12.0);
+    cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, 0.94);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 2.0);
+    cairo_set_source_rgba(cr, stroke.r, stroke.g, stroke.b, 0.95);
+    cairo_stroke(cr);
+
+    paint_centered(cr, "Sans Bold 11", "LOAD SELECTED SONG TO:",
+                   mx, my + 6.0, cw, 18.0, 0.96, 0.96, 0.97, 1.0);
+
+    static const int kOrder[4] = {3, 1, 2, 4};
+    const double gap = 10.0;
+    const double pill_h = std::min(36.0, std::max(18.0, ch - 62.0));
+    const double pill_w = std::min(112.0, std::max(28.0, (cw - 32.0 - gap * 3.0) / 4.0));
+    const double row_w = pill_w * 4.0 + gap * 3.0;
+    const double px0 = mx + (cw - row_w) / 2.0;
+    const double py = my + 28.0;
+    for (int i = 0; i < 4; ++i) {
+        const int d = kOrder[i];
+        const bool on = (lib_deck == d);
+        const Rgb col = deck_color(d);
+        const double px = px0 + i * (pill_w + gap);
+        const std::string lbl = "DECK " + std::to_string(d);
+        rounded_rect(cr, px, py, pill_w, pill_h, pill_h / 2.0);
+        if (on) {
+            cairo_set_source_rgba(cr, col.r, col.g, col.b, 0.32);
+            cairo_fill_preserve(cr);
+            cairo_set_line_width(cr, 2.0);
+            cairo_set_source_rgba(cr, col.r, col.g, col.b, 1.0);
+            cairo_stroke(cr);
+            paint_centered(cr, "Sans Bold 12", lbl.c_str(), px, py, pill_w, pill_h,
+                           col.r, col.g, col.b, 1.0);
+        } else {
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.05);
+            cairo_fill_preserve(cr);
+            cairo_set_line_width(cr, 1.0);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.28);
+            cairo_stroke(cr);
+            paint_centered(cr, "Sans Bold 12", lbl.c_str(), px, py, pill_w, pill_h,
+                           0.75, 0.75, 0.78, 0.55);
+        }
+    }
 
     paint_centered(cr, "Sans 9",
                    "Left Stick / LB / RB: Pick Deck  |  A: Load  |  B: Back",
@@ -692,12 +774,14 @@ void draw_player_focus(cairo_t* cr, const HudState& s, Rgb base_col, const char*
 // Library border over the sidebar or tracks pane, the deck-picker card,
 // scratch jog rings, and the bumper-override / vol-swap pills.
 void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, double banner_y_off) {
+    const bool is_4deck = g_show_4decks || g_state.four_deck;
     const double y_adj = g_window_ay * (g_hypr.win_h - g_window_ref_h) +
                          (g_hide_menubar ? 0.0 : g_menubar_dy);
     if (s.lib_stage == 1 || s.lib_stage == 2 || s.lib_stage == 3) {
         const double side_w = g_lib_side_frac > 0.0 ? g_hypr.win_w * g_lib_side_frac
                                                     : std::min(268.0, g_hypr.win_w * 0.22);
-        const double y = g_hypr.win_y + g_lib_y + y_adj;
+        // Four decks push the library down by 328 px (412 -> 740 on Linux).
+        const double y = g_hypr.win_y + g_lib_y + (is_4deck ? 328.0 : 0.0) + y_adj;
         double x = g_hypr.win_x + 6.0;
         double w = side_w;
         if (s.lib_stage != 1) {
@@ -714,6 +798,8 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, d
             } else if (s.lib_stage == 2) {
                 const std::string t = pfx + "LIBRARY: TRACKS  |  Stick: Pick Song  |  A: Choose Deck  |  B: Sidebar";
                 draw_banner(cr, x, y + 8.0, w, t.c_str(), kPurple);
+            } else if (s.four_deck && !g_two_player) {
+                draw_deck_picker_4deck(cr, x, y, w, h, s.lib_deck);
             } else {
                 draw_deck_picker(cr, x, y, w, h, s.lib_deck, s.lb_deck, s.rb_deck, owner_tag);
             }
@@ -730,9 +816,10 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, d
         draw_banner(cr, jx - 24.0, jy - 30.0, jb->w + 48.0, lbl.c_str(), col);
     };
     if (s.scratch >= 1 && s.scratch <= 4) {
-        jog(s.scratch, (s.scratch == 1 || s.scratch == 3) ? kCyan : kOrange);
+        jog(s.scratch, deck_color(s.scratch));
     }
-    if (s.ovr_deck >= 1 && s.ovr_deck <= 4) {
+    const bool dual_active = s.vol_swap || s.dual_cc != 0;
+    if (s.ovr_deck >= 1 && s.ovr_deck <= 4 && !dual_active) {
         const char* side_btn = (s.ovr_deck == s.lb_deck) ? "LB" : "RB";
         const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
         const std::string text = pfx + side_btn + ": DECK " + std::to_string(s.ovr_deck) +
@@ -740,7 +827,7 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, d
             "  B: Loop  Y: Sync  M2: Play  M1: PFL  Up/Dn/Bk/St: HC1-4";
         draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0 + banner_y_off, g_hypr.win_w, text.c_str(), kGold);
     }
-    if (s.vol_swap || s.dual_cc != 0) {
+    if (dual_active) {
         const int cc = s.dual_cc != 0 ? s.dual_cc : 7;
         const char* suffix = "_VOL";
         const char* title = "VOL SWAP";
@@ -766,15 +853,17 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, d
             box_pos(*kb, kx, ky);
             draw_highlight(cr, kx, ky, kb->w, kb->h, col, kBorderPx);
         };
-        hl(s.lb_deck, (s.lb_deck == 1 || s.lb_deck == 3) ? kCyan : kOrange);
-        hl(s.rb_deck, (s.rb_deck == 1 || s.rb_deck == 3) ? kCyan : kOrange);
+        const int ld = s.dual_l_deck;
+        const int rd = s.dual_r_deck;
+        hl(ld, deck_color(ld));
+        hl(rd, deck_color(rd));
         const int lv = (s.dual_cc != 0) ? s.dual_left : s.lb_vol;
         const int rv = (s.dual_cc != 0) ? s.dual_right : s.rb_vol;
         char text[192];
         const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
         std::snprintf(text, sizeof(text),
                       "%s%s  D%d %d%% <-> D%d %d%%   |   RStick: %s   |   R3: Deck Reset (keeps Gain & Rate)",
-                      pfx.c_str(), title, s.lb_deck, lv, s.rb_deck, rv, hint);
+                      pfx.c_str(), title, ld, lv, rd, rv, hint);
         draw_banner(cr, g_hypr.win_x, g_hypr.win_y + 8.0 + banner_y_off, g_hypr.win_w, text, kGold);
     }
     if (s.event == "LIB BUSY") {
@@ -795,6 +884,10 @@ void draw_cheat_sheet(cairo_t* cr, const HudState&) {
         ? "2P B2B  |  P1 Left: LB=D3  RB=D1  |  P2 Right: LB=D2  RB=D4  |  DropCut: X+B(Play)/X+A(HC1)  |  Vol/EQ Swap: LB+RB+RStick\n"
           "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Scratch: Hold LB/RB + Spin\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Shared Library  |  LT/RT: Shared Crossfader"
+        : g_state.four_deck
+        ? "4-DECK  |  LB: Go/Flip Left (D1<->D3)  RB: Go/Flip Right (D2<->D4)  |  Swap: LB+RStick(D3<->D1)  RB+RStick(D2<->D4)  LB+RB+RStick(Cross)\n"
+          "DECK    |  Loop: B  Size: Hold X+LStick  DropCut: X+B/X+A  |  Scratch: Hold LB/RB + LStick  |  Reset: LB+RB+R3  |  HC1-8: A=Hit R3=Clr\n"
+          "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: 4-Deck Lib (Stick/LB/RB + A Load + B Back)  |  LT/RT: Crossfader"
         : "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  DropCut: X+B(Play)/X+A(HC1)  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  Vol/EQ Swap: LB+RB+RStick\n"
           "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Lib (Stick + A Enter/Load + B Back)  |  LB/RB(tap): Mirror";
@@ -839,11 +932,10 @@ void paint_hud(cairo_t* cr) {
         static int n = 0;
         if ((n++ & 31) == 0)
             g_print("hud: +%llu draw #%d mode=%s id=%s\n",
-                    now_ms(), n, g_two_player ? "2p" : "1p", s.id.c_str());
+                    now_ms(), n, g_two_player ? "2p" : (s.four_deck ? "4d" : "1p"), s.id.c_str());
     }
     if (!g_two_player) {
-        const Rgb col = s.deck == 1 ? kCyan : s.deck == 2 ? kOrange : kPurple;
-        draw_player_focus(cr, s, col, nullptr);
+        draw_player_focus(cr, s, deck_color(s.deck), nullptr);
         draw_mode_overlays(cr, s, nullptr, 0.0);
     } else {
         const std::string p1_pfx = "P1·D" + std::to_string(s.deck) + " ";

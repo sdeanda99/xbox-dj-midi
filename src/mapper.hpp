@@ -1,6 +1,7 @@
 // Pure C++20 mapper: Xbox DJ controller input -> MIDI events.
-// Spatial Console v3.9: 45-node explicit spatial graph (Mixxx LateNight layout,
-// hotcues 1–8), single-player pro controls, and 2-Player B2B / 4-Deck mode.
+// Spatial Console v4.0: 85-node explicit spatial graph (Mixxx LateNight layout,
+// Decks 1–4, hotcues 1–8), single-player 2-deck & 4-deck pro controls, and
+// 2-Player B2B / 4-Deck mode.
 // Left stick = always-on navigator along graph edges; right stick = master
 // knob turner (relative CC 10 tempo/rate lever on Deck 1..4);
 // A activates focused button; B = Loop on the active deck;
@@ -9,9 +10,10 @@
 // Y = Sync + jump cursor to the active deck's Sync node;
 // D-Pad Left/Right, L3, Back = instant zone jumps;
 // Start opens the 3-stage library browser (Tracks -> Sidebar/Deck Pick);
-// LB/RB pure tap = polar-mirror jumps (1P) or same-side deck switch (2P:
-//   P1 Left: LB=D3, RB=D1; P2 Right: LB=D2, RB=D4);
-// LB or RB held = off-deck override and vinyl scratch (spin a stick);
+// LB/RB pure tap = polar-mirror jumps (1P 2D), side/stack deck switch (1P 4D),
+//   or same-side deck switch (2P: P1 Left: LB=D3, RB=D1; P2 Right: LB=D2, RB=D4);
+// LB or RB held = off-deck override and vinyl scratch (Left Stick only in 1P 4D;
+//   Right Stick triggers same-side D3<->D1 / D2<->D4 dual swap in 1P 4D);
 // LB+RB+RightStick = rapid opposite-direction dual swap (default 12x,
 //   full 0..127 range; Hi/Mid/Lo EQ when focused on EQ, Volume elsewhere);
 // LB+RB+R3 = ultimate active-deck reset (Gain & Rate preserved, Sync off);
@@ -91,8 +93,10 @@ float leftx = 0.0f, lefty = 0.0f, rightx = 0.0f, righty = 0.0f;
 float lt = 0.0f, rt = 0.0f;
 };
 
-// The 45 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
-// Hotcues 5–8 are appended (they are not contiguous with HC1–4).
+// The 85 spatial nodes. Neighbor fields use kNodeNone (-1) for boundaries.
+// Indices 0..44 are the original 2-deck graph (unchanged for 2D/2P compat).
+// Indices 45..84 append Deck 3 (ch 3) and Deck 4 (ch 4) for 1P 4-Deck mode.
+// Hotcues 5–8 are not contiguous with HC1–4 in Decks 1–2.
 enum NodeId : int {
 D1_CUE = 0, D1_PLAY, D1_HC1, D1_HC2, D1_HC3, D1_HC4, D1_SYNC, D1_RATE,
 D1_EQ_HIGH, D1_EQ_MID, D1_EQ_LOW, D1_FILTER, D1_GAIN, D1_PFL, D1_VOL,
@@ -103,16 +107,26 @@ D2_CUE, D2_PLAY, D2_HC1, D2_HC2, D2_HC3, D2_HC4, D2_SYNC, D2_RATE,
 D1_START, D2_START,
 D1_HC5, D1_HC6, D1_HC7, D1_HC8,
 D2_HC5, D2_HC6, D2_HC7, D2_HC8,
+// ---- Deck 3 (indices 45..64, ch 3) ----
+D3_START, D3_CUE, D3_PLAY,
+D3_HC1, D3_HC2, D3_HC3, D3_HC4, D3_HC5, D3_HC6, D3_HC7, D3_HC8,
+D3_SYNC, D3_RATE,
+D3_EQ_HIGH, D3_EQ_MID, D3_EQ_LOW, D3_FILTER, D3_GAIN, D3_PFL, D3_VOL,
+// ---- Deck 4 (indices 65..84, ch 4) ----
+D4_START, D4_CUE, D4_PLAY,
+D4_HC1, D4_HC2, D4_HC3, D4_HC4, D4_HC5, D4_HC6, D4_HC7, D4_HC8,
+D4_SYNC, D4_RATE,
+D4_EQ_HIGH, D4_EQ_MID, D4_EQ_LOW, D4_FILTER, D4_GAIN, D4_PFL, D4_VOL,
 NODE_COUNT
 };
-constexpr int kNodeCount = NODE_COUNT; // 45
+constexpr int kNodeCount = NODE_COUNT; // 85
 constexpr NodeId kNodeNone = static_cast<NodeId>(-1);
 
 struct Node {
 NodeId id;
-int deck;       // 1, 2, or 0 (master / crossfader)
+int deck;       // 1..4, or 0 (master / crossfader)
 bool knob;      // true = [KNOB] (CC), false = [BTN] (NoteOn/Off)
-int channel;    // 0 = Deck 1, 1 = Deck 2, 2 = Master / Library
+int channel;    // 0 = D1, 1 = D2, 2 = Master / Library, 3 = D3, 4 = D4
 int cc;         // KNOB: CC number
 int note;       // BTN: note number
 int def;        // KNOB: latched default (R3 reset target)
@@ -122,7 +136,7 @@ NodeId mirror = kNodeNone; // LB/RB polar-opposite jump target
 const char* label;
 };
 
-// The exact 45-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
+// The exact 85-node neighbor graph. CROSSFADER.up is dynamic (see Mapper).
 extern const Node kNodes[kNodeCount];
 
 struct MapperConfig {
@@ -142,7 +156,8 @@ MapperConfig load_config(const std::string& path);
 
 class Mapper {
 public:
-explicit Mapper(MapperConfig cfg = {}, PlayerSide side = PlayerSide::Single);
+explicit Mapper(MapperConfig cfg = {}, PlayerSide side = PlayerSide::Single,
+                bool four_deck = false);
 
 // Processes one poll frame; returns the MIDI events to send, in order.
 // dt_ms is real elapsed frame time (used for nav repeat + knob rate).
@@ -153,9 +168,16 @@ std::vector<MidiEvent> update(const GamepadInput& in, int dt_ms = 20,
 // Switch between 1P (Single) and 2P (Left/Right) preserving knob latches.
 void set_side(PlayerSide side);
 PlayerSide side() const { return side_; }
-int lb_deck() const;             // Single: 1, Left: 3, Right: 2
-int rb_deck() const;             // Single: 2, Left: 1, Right: 4
+// Switch between 1P 2-Deck and 1P 4-Deck mode preserving knob latches.
+void set_four_deck(bool enabled);
+bool four_deck() const { return four_deck_; }
+bool is_1p_4deck() const { return four_deck_ && side_ == PlayerSide::Single; }
+int left_deck() const { return left_deck_; }   // 1 or 3 in 1P 4-Deck
+int right_deck() const { return right_deck_; } // 2 or 4 in 1P 4-Deck
+int lb_deck() const;             // Single 2D: 1, 1P 4D: left_deck_, Left: 3, Right: 2
+int rb_deck() const;             // Single 2D: 2, 1P 4D: right_deck_, Left: 1, Right: 4
 int other_deck(int deck) const;  // paired deck on this controller
+NodeId same_control_on_deck(NodeId cur, int target_deck) const;
 
 // Safely release all active button/hotcue holds and vinyl scratch (e.g. on
 // controller disconnect or mode switch) so Mixxx never keeps stuck notes.
@@ -197,6 +219,8 @@ bool vol_swap_active() const { return dual_swap_target_ == DualSwapTarget::Vol; 
 bool dual_swap_active() const { return dual_swap_target_ != DualSwapTarget::None; }
 DualSwapTarget dual_swap_target() const { return dual_swap_target_; }
 int dual_swap_cc() const { return xboxdj::dual_swap_cc(dual_swap_target_); }
+int dual_swap_left_deck() const { return dual_swap_left_deck_; }
+int dual_swap_right_deck() const { return dual_swap_right_deck_; }
 // Latched (last emitted) integer value of knob (ch, cc); 0 if never a knob.
 int knob_value(int ch, int cc) const;
 // Last recorded high-level event ("RESET D1", "CLR HC1" ...); "" if none.
@@ -250,10 +274,13 @@ static int knob_idx(int ch, int cc) { return ch * 16 + cc; }
 
 MapperConfig cfg_;
 PlayerSide side_ = PlayerSide::Single;
+bool four_deck_ = false;
 
-// Cursor + active deck.
+// Cursor + active deck + per-side remembered decks for 1P 4-Deck mode.
 NodeId focused_ = CROSSFADER;
 int active_deck_ = 1;
+int left_deck_ = 1;
+int right_deck_ = 2;
 
 // Navigation state machine (always-on left stick).
 bool nav_active_ = false;
@@ -281,6 +308,10 @@ bool prev_dpad_up_ = false, prev_dpad_down_ = false;
 bool lb_held_ = false, rb_held_ = false, bumper_chord_ = false;
 bool lb_used_ = false, rb_used_ = false;
 DualSwapTarget dual_swap_target_ = DualSwapTarget::None;
+int dual_swap_left_deck_ = 0;
+int dual_swap_right_deck_ = 0;
+// 1P 4-Deck single-bumper same-side swap latch: 0 none, 1 LB (D3<->D1), 2 RB (D2<->D4).
+int single_bumper_swap_side_ = 0;
 
 // 3-stage library browser (Start). Off until Start; Tracks is the entry stage.
 LibraryStage library_stage_ = LibraryStage::Off;
@@ -317,7 +348,7 @@ std::string last_event_;
 std::uint64_t event_seq_ = 0;
 };
 
-// Exact enum-name string for every node ("D1_CUE" .. "D2_START"); "" if out
+// Exact enum-name string for every node ("D1_CUE" .. "D4_VOL"); "" if out
 // of range. Used by the HUD UDP telemetry ("id" field).
 const char* node_id_str(NodeId n);
 

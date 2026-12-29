@@ -12,6 +12,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -30,6 +31,12 @@
 // Spatial-console self-test (src/self_test.cpp): deterministic synthetic input
 // covering every v3.3 rule and all 37 graph nodes, emitted on the real ALSA port.
 int run_self_test(int delay_ms, int wait_subscriber_ms);
+
+#ifdef __APPLE__
+#define XBOXDJ_MTIME_NSEC(st) ((st).st_mtimespec.tv_nsec)
+#else
+#define XBOXDJ_MTIME_NSEC(st) ((st).st_mtim.tv_nsec)
+#endif
 
 namespace {
 std::atomic<bool> g_stop{false};
@@ -377,6 +384,36 @@ void draw_value_bar(const xboxdj::Node& n, int value) {
     }
     std::printf("  \033[90mdefault %d\033[0m\n", n.def);
 }
+enum class FourDeckMode { Auto, ForceOn, ForceOff };
+
+// Reads [Skin] show_4decks from ~/.mixxx/mixxx.cfg.
+bool read_mixxx_show_4decks(const std::string& path) {
+    bool show_4decks = false;
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (f == nullptr) return false;
+    char line[512];
+    bool in_skin = false;
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0') continue;
+        if (*p == '[') {
+            in_skin = (std::strncmp(p, "[Skin]", 6) == 0);
+            continue;
+        }
+        if (in_skin && std::strncmp(p, "show_4decks", 11) == 0) {
+            const char sep = p[11];
+            if (sep == ' ' || sep == '\t' || sep == '=' || sep == '\0' || sep == '\n' || sep == '\r') {
+                p += 11;
+                while (*p == ' ' || *p == '\t' || *p == '=') ++p;
+                show_4decks = (*p == '1');
+            }
+        }
+    }
+    std::fclose(f);
+    return show_4decks;
+}
+
 static const char* dual_swap_badge(const xboxdj::Mapper& m) {
     switch (m.dual_swap_target()) {
     case xboxdj::DualSwapTarget::Vol: return "VOL SWAP";
@@ -386,8 +423,112 @@ static const char* dual_swap_badge(const xboxdj::Mapper& m) {
     default: return nullptr;
     }
 }
+void draw_dashboard_4deck(const xboxdj::Mapper& mapper, const EventLog& log, bool gamepad_ok,
+                          const char* gamepad_name, int subscriber_count, int client, int port) {
+    std::printf("\033[2J\033[H"); // clear + home
+    const int ad = mapper.active_deck();
+    const char* ad_bg = ad == 1 ? "\033[46m\033[30m"
+                      : ad == 3 ? "\033[44m\033[37m"
+                      : ad == 2 ? "\033[43m\033[30m"
+                      : ad == 4 ? "\033[103m\033[30m"
+                                : "\033[45m\033[37m";
+    std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v4.0 -> %s -> Mixxx\033[0m  "
+                "\033[1m\033[45m\033[37m 1P 4-DECK \033[0m  "
+                "\033[1m%s ACTIVE: D%d \033[0m  "
+                "\033[90mL:D%d R:D%d\033[0m\n",
+                xboxdj::MidiOut::kBackend, ad_bg, ad, mapper.left_deck(), mapper.right_deck());
+    std::printf("%s: \033[32mXbox DJ MIDI\033[0m (%d:%d) subs:%d   Gamepad: %s%s%s\n",
+                xboxdj::MidiOut::kBackend, client, port, subscriber_count,
+                gamepad_ok ? "\033[32m" : "\033[33m", gamepad_name,
+                gamepad_ok ? "\033[0m" : " (waiting...)");
+    if (mapper.x_held()) {
+        std::printf("\033[1m\033[33m[X HELD: LOOP SIZE UP/DN]\033[0m "
+                    "\033[90mleft stick = loop double / halve\033[0m   ");
+    } else {
+        std::printf("%s \033[90mleft stick = move (always on)\033[0m   ",
+                    mapper.nav_navigating() ? "\033[1m\033[32m[NAV: MOVING]\033[0m"
+                                            : "\033[90m[NAV: READY]\033[0m");
+    }
+    if (mapper.button_active()) std::printf("\033[1m\033[33m[A]\033[0m ");
+    if (mapper.b_held()) std::printf("\033[1m\033[36m[B:LOOP]\033[0m ");
+    if (mapper.y_held()) std::printf("\033[1m\033[36m[Y:SYNC]\033[0m ");
+    if (mapper.library_mode()) {
+        char lib_badge[48];
+        if (mapper.library_stage() == 1) std::snprintf(lib_badge, sizeof(lib_badge), " LIBRARY: SIDEBAR ");
+        else if (mapper.library_stage() == 2) std::snprintf(lib_badge, sizeof(lib_badge), " LIBRARY: TRACKS ");
+        else if (mapper.library_stage() == 3)
+            std::snprintf(lib_badge, sizeof(lib_badge), " PICK DECK -> D%d ", mapper.library_target_deck());
+        else std::snprintf(lib_badge, sizeof(lib_badge), " LIBRARY ");
+        std::printf("\033[1m\033[45m\033[37m%s\033[0m ", lib_badge);
+    }
+    const char* dual_badge = dual_swap_badge(mapper);
+    if (dual_badge != nullptr) {
+        const int dl = mapper.dual_swap_left_deck() != 0 ? mapper.dual_swap_left_deck() : mapper.lb_deck();
+        const int dr = mapper.dual_swap_right_deck() != 0 ? mapper.dual_swap_right_deck() : mapper.rb_deck();
+        std::printf("\033[1m\033[43m\033[30m %s D%d<->D%d \033[0m ", dual_badge, dl, dr);
+    } else if (mapper.override_deck() != 0) {
+        const char* bname = (mapper.override_deck() == mapper.lb_deck()) ? "LB" : "RB";
+        std::printf("\033[1m\033[46m\033[30m %s: DECK %d \033[0m ", bname, mapper.override_deck());
+    }
+    if (mapper.scratch_deck() != 0)
+        std::printf("\033[1m\033[36m SCRATCH D%d \033[0m ", mapper.scratch_deck());
+    if (!mapper.last_event().empty())
+        std::printf("\033[90m[%s]\033[0m", mapper.last_event().c_str());
+    std::printf("\n\n");
+
+    // All 4 deck volumes in console order: D3 | D1 | D2 | D4.
+    auto deck_fmt = [&mapper](int d, const char* col) {
+        const char* mark = (mapper.active_deck() == d) ? "*" : " ";
+        std::printf("  %s%sD%d=%3d%%\033[0m", col, mark, d,
+                    mapper.knob_value(xboxdj::deck_to_channel(d), 7) * 100 / 127);
+    };
+    std::printf("\033[1mVolumes:\033[0m");
+    deck_fmt(3, "\033[34m");
+    deck_fmt(1, "\033[36m");
+    deck_fmt(2, "\033[33m");
+    deck_fmt(4, "\033[93m");
+    std::printf("   \033[90m(L: LB=D%d  R: RB=D%d)\033[0m\n", mapper.lb_deck(), mapper.rb_deck());
+
+    // Focused control detail bar.
+    {
+        const xboxdj::Node& f = mapper.focused_node();
+        const int ch = mapper.focused_channel();
+        std::printf("\n\033[1mFocus:\033[0m \033[1m%s\033[0m \033[90m(%s)\033[0m  ",
+                    mapper.focused_label().c_str(), mapper.focused_id_str().c_str());
+        if (f.knob) {
+            const int val = mapper.knob_value(ch, f.cc);
+            std::printf("\033[36m[KNOB]\033[0m ch%d CC%d  latched %3d/127  \033[90mR3 resets\033[0m\n",
+                        ch, f.cc, val);
+            draw_value_bar(f, val);
+        } else {
+            std::printf("\033[35m[BTN]\033[0m  ch%d note %d  \033[90mA = hold %s\033[0m\n",
+                        ch, f.note, mapper.focused_label().c_str());
+        }
+    }
+    draw_crossfader_bar(mapper.knob_value(2, 8));
+    std::printf("\n\033[1mLast MIDI events:\033[0m\n");
+    if (log.lines.empty()) {
+        std::printf("  (none yet)\n");
+    } else {
+        for (const auto& l : log.lines) std::printf("  %s\n", l.c_str());
+    }
+    std::printf("\n\033[1m4-DECK COMBOS\033[0m\n");
+    std::printf("\033[90m  LB: Go/Flip Left (D1<->D3)   RB: Go/Flip Right (D2<->D4)"
+                "   LT/RT=Xfade   q=quit\033[0m\n");
+    std::printf("\033[90m  Swap: LB+RStick (D3<->D1)   RB+RStick (D2<->D4)"
+                "   LB+RB+RStick (Cross L<->R)\033[0m\n");
+    std::printf("\033[90m  Loop: B   Size: X+LStick   DropCut: X+B/X+A"
+                "   Scratch: LB/RB + LStick   Reset: LB+RB+R3\033[0m\n");
+    std::printf("\033[90m  JUMPS: M1 Vol  M2 Play  L3 HC1  Back Filter"
+                "   Start: 4-Deck Lib (Stick/LB/RB + A Load + B Back)\033[0m\n");
+    std::fflush(stdout);
+}
 void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool gamepad_ok,
                     const char* gamepad_name, int subscriber_count, int client, int port) {
+    if (mapper.is_1p_4deck()) {
+        draw_dashboard_4deck(mapper, log, gamepad_ok, gamepad_name, subscriber_count, client, port);
+        return;
+    }
     std::printf("\033[2J\033[H"); // clear + home
     // Title + active-deck badge.
     std::printf("\033[1m\033[36mxbox-dj-midi\033[0m \033[90mSpatial Console v3.9 -> %s -> Mixxx\033[0m  ", xboxdj::MidiOut::kBackend);
@@ -544,7 +685,8 @@ void draw_dashboard_2p(const xboxdj::Mapper& p1, const xboxdj::Mapper& p2,
 // Monitor / verbose loop
 // ---------------------------------------------------------------------------
 int run_monitor(xboxdj::MidiOut& midi, bool verbose,
-                 const std::string& sim_host, int sim_port, bool force_2p) {
+                 const std::string& sim_host, int sim_port, bool force_2p,
+                 FourDeckMode four_deck_mode) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -553,17 +695,35 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
     const char* home = std::getenv("HOME");
     const std::string cfg_path = std::string(home ? home : ".") + "/.config/xbox-dj-midi/config.json";
     const xboxdj::MapperConfig cfg = xboxdj::load_config(cfg_path);
+#ifdef __APPLE__
+    // The official macOS build of Mixxx is sandboxed.
+    const char* mixxx_cfg_rel = "/Library/Containers/org.mixxx.mixxx/Data/Library/Application Support/Mixxx/mixxx.cfg";
+#else
+    const char* mixxx_cfg_rel = "/.mixxx/mixxx.cfg";
+#endif
+    const std::string mixxx_cfg_path = std::string(home ? home : ".") + mixxx_cfg_rel;
+    struct stat mixxx_cfg_st{};
+    bool mixxx_cfg_st_valid = false;
+    bool initial_4deck = false;
+    if (four_deck_mode == FourDeckMode::ForceOn) {
+        initial_4deck = true;
+    } else if (four_deck_mode == FourDeckMode::Auto) {
+        if (::stat(mixxx_cfg_path.c_str(), &mixxx_cfg_st) == 0) {
+            mixxx_cfg_st_valid = true;
+            initial_4deck = read_mixxx_show_4decks(mixxx_cfg_path);
+        }
+    }
 
     struct GamepadSlot {
         SDL_Gamepad* gp = nullptr;
         SDL_JoystickID id = 0;
         xboxdj::Mapper mapper;
-        explicit GamepadSlot(const xboxdj::MapperConfig& c, xboxdj::PlayerSide s)
-            : mapper(c, s) {}
+        explicit GamepadSlot(const xboxdj::MapperConfig& c, xboxdj::PlayerSide s, bool four_deck = false)
+            : mapper(c, s, four_deck) {}
     };
     GamepadSlot slots[2] = {
-        GamepadSlot{cfg, force_2p ? xboxdj::PlayerSide::Left : xboxdj::PlayerSide::Single},
-        GamepadSlot{cfg, xboxdj::PlayerSide::Right},
+        GamepadSlot{cfg, force_2p ? xboxdj::PlayerSide::Left : xboxdj::PlayerSide::Single, initial_4deck},
+        GamepadSlot{cfg, xboxdj::PlayerSide::Right, false},
     };
     bool two_player = force_2p;
     double shared_xfade_val = 64.0;
@@ -646,10 +806,17 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
     if (force_2p) {
         midi.send_cc(2, 8, 64);
         log.push("MODE: 2P B2B (--2p forced)");
+    } else if (four_deck_mode == FourDeckMode::ForceOn) {
+        log.push("MODE: 1P 4-DECK (--4deck forced)");
+    } else if (four_deck_mode == FourDeckMode::ForceOff) {
+        log.push("MODE: 1P 2-DECK (--2deck forced)");
+    } else if (initial_4deck) {
+        log.push("MODE: 1P 4-DECK (mixxx.cfg show_4decks=1)");
     }
 
     Uint64 last_draw = 0;
     Uint64 last_sub_check = 0;
+    Uint64 last_cfg_check = SDL_GetTicks();
     Uint64 last_tick = SDL_GetTicks();
     int subs = 0;
     xboxdj::HudTx hud; // UDP state broadcast for xbox-dj-hud (no-op if unused)
@@ -761,6 +928,36 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
             last_sub_check = now;
             subs = midi.subscriber_count();
         }
+        if (four_deck_mode == FourDeckMode::Auto && now - last_cfg_check >= 1000) {
+            last_cfg_check = now;
+            struct stat st{};
+            bool next_4d = false;
+            if (::stat(mixxx_cfg_path.c_str(), &st) != 0) {
+                if (mixxx_cfg_st_valid) {
+                    mixxx_cfg_st_valid = false;
+                    next_4d = false;
+                } else {
+                    next_4d = slots[0].mapper.four_deck();
+                }
+            } else {
+                const bool changed = !mixxx_cfg_st_valid ||
+                                     st.st_mtime != mixxx_cfg_st.st_mtime ||
+                                     XBOXDJ_MTIME_NSEC(st) != XBOXDJ_MTIME_NSEC(mixxx_cfg_st);
+                if (changed) {
+                    mixxx_cfg_st = st;
+                    mixxx_cfg_st_valid = true;
+                    next_4d = read_mixxx_show_4decks(mixxx_cfg_path);
+                } else {
+                    next_4d = slots[0].mapper.four_deck();
+                }
+            }
+            if (next_4d != slots[0].mapper.four_deck()) {
+                if (!two_player) emit_events(slots[0].mapper.release_all_holds());
+                slots[0].mapper.set_four_deck(next_4d);
+                log.push(next_4d ? "MODE: 1P 4-DECK (mixxx.cfg show_4decks=1)"
+                                 : "MODE: 1P 2-DECK (mixxx.cfg show_4decks=0)");
+            }
+        }
         const bool sim_live = sim_ptr != nullptr && sim_ptr->live();
         const bool p1_ok = slots[0].gp != nullptr || sim_live;
         const bool p2_ok = slots[1].gp != nullptr;
@@ -823,7 +1020,9 @@ int run_check_device() {
 void print_usage() {
     std::printf(
         "usage: xbox-dj-midi [options]\n"
-        "  --monitor              live Spatial Console v3.9 (auto 1P/2P B2B, default)\n"
+        "  --monitor              live Spatial Console v4.0 (auto 1P 2D/4D & 2P B2B, default)\n"
+        "  --4deck                force 1-Player 4-Deck mode (ignore mixxx.cfg show_4decks)\n"
+        "  --2deck                force 1-Player 2-Deck mode (ignore mixxx.cfg show_4decks)\n"
         "  --2p                   force 2-Player B2B mode even with <2 controllers\n"
         "  --sim-udp [HOST:PORT]  read EasySMX X15 telemetry (default 127.0.0.1:45822)\n"
         "  --verbose              plain-text MIDI event stream\n"
@@ -842,11 +1041,14 @@ int main(int argc, char** argv) {
     int wait_sub_ms = 0;
     bool sim_udp = false;
     bool force_2p = false;
+    FourDeckMode four_deck_mode = FourDeckMode::Auto;
     std::string sim_host = "127.0.0.1";
     int sim_port = 45822;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--monitor") mode = Mode::Monitor;
+        else if (arg == "--4deck") four_deck_mode = FourDeckMode::ForceOn;
+        else if (arg == "--2deck") four_deck_mode = FourDeckMode::ForceOff;
         else if (arg == "--2p" || arg == "--multiplayer") force_2p = true;
         else if (arg == "--sim-udp") {
             sim_udp = true;
@@ -891,7 +1093,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s port ready: Xbox DJ MIDI\n", xboxdj::MidiOut::kBackend);
         const int rc = run_monitor(midi, mode == Mode::Verbose,
                                    sim_udp ? sim_host : std::string(),
-                                   sim_udp ? sim_port : 0, force_2p);
+                                   sim_udp ? sim_port : 0, force_2p, four_deck_mode);
         midi.close();
         return rc;
     }

@@ -1,13 +1,14 @@
-# xbox-dj-midi — Spatial Console v3.7
+# xbox-dj-midi — Spatial Console v4.0
 
 Developing on Linux, macOS or Windows: see [AGENTS.md](AGENTS.md).
 
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
-reads the gamepad via SDL3 and translates it into a **45-node spatial graph
-modeled on the Mixxx LateNight skin**: deck strips (Start/Rew plus hotcues
-1–8), EQ column, crossfader and master section, navigated with the Left Stick
-and turned with the Right Stick.
+reads the gamepad via SDL3 and translates it into an **85-node spatial graph
+modeled on the Mixxx LateNight skin** (45-node 2-deck graph plus Decks 3 & 4 for
+1P 4-Deck and 2P B2B modes): deck strips (Start/Rew plus hotcues 1–8), EQ
+column, crossfader and master section, navigated with the Left Stick and turned
+with the Right Stick.
 Every control is emitted as standard MIDI (Notes + Control Changes) on an ALSA
 Sequencer port named **Xbox DJ MIDI**, which the Mixxx preset maps to deck
 controls.
@@ -148,6 +149,36 @@ active deck):
 | **Back** | Instant zone jump: Filter of the active deck. |
 | **Start** | Opens the 3-stage library browser on the track list (ch3 note 48 focuses Mixxx tracks) and records LIBRARY D1 or D2. Focus stays put. Left stick uses the same 380/160 ms cadence. Tracks: up/down scrolls (notes 44/45), left opens the sidebar (note 49), right refocuses tracks (note 48). Sidebar: up/down scrolls, left collapses a folder (note 51), right expands it (note 52). A on the sidebar opens tracks (note 50). A on tracks opens the deck picker and does not load. In Deck Pick the stick, D-pad, LB/RB, and M1/M2 choose Deck 1 or 2 with no library MIDI; A loads that deck (note 44) and exits. B goes back one level (Deck Pick → Tracks note 48, Tracks → Sidebar note 49, Sidebar → off). Start exits from any stage. Right stick, X, Y, L3, and plain R3 stay gated. LT/RT stay live. |
 
+## 1-Player 4-Deck Mode (v4.0)
+
+In single-player mode, `xbox-dj-midi` expands from the 45-node 2-deck graph to
+the full 85-node LateNight 4-deck layout (Decks 1–4; ch 1 = D1, ch 2 = D2,
+ch 3 = Master/Library, ch 4 = D3, ch 5 = D4).
+
+- **Auto-detect & CLI overrides**: By default, `xbox-dj-midi` polls
+  `~/.mixxx/mixxx.cfg` `[Skin] show_4decks` every ~1 s (mtime-cached) and
+  switches between 1P 2-Deck and 1P 4-Deck automatically. Use `--4deck` to force
+  4-deck mode or `--2deck` to force 2-deck mode. Switching between 1P and 2P B2B
+  preserves your 1P 4-deck preference.
+- **Smart `LB` / `RB` switching**: A pure tap on **LB** jumps to the Left stack
+  (or flips `D1↔D3` when already on it); **RB** jumps to the Right stack (or
+  flips `D2↔D4`).
+- **Dual Volume / EQ swaps**:
+  - `LB + Right Stick` swaps the Left stack (`D3↔D1`).
+  - `RB + Right Stick` swaps the Right stack (`D2↔D4`).
+  - `LB + RB + Right Stick` swaps across sides (`left_deck↔right_deck`).
+  - Focused on Hi/Mid/Lo EQ swaps that EQ band; elsewhere swaps Volume. The
+    HUD highlights both decks being swapped and suppresses the single-bumper
+    override banner while a dual swap is active.
+- **Left-Stick-only vinyl scratch**: While holding `LB` or `RB` in 1P 4-deck
+  mode, **Left Stick** spins the scratch wheel (Right Stick is reserved for
+  same-side dual swap).
+- **4-Deck Library Picker & HUD**: Stage 3 of Library Mode displays a centered
+  4-pill card (`DECK 3 | DECK 1 | DECK 2 | DECK 4`, Left Stick / LB / RB to pick,
+  A to load, B to go back). Control highlights use distinct deck colors (D1
+  cyan, D3 blue, D2 orange, D4 amber, Master purple) sourced from
+  `~/.config/xbox-dj-midi/hud_layout_4deck.json`.
+
 ## NoteOff hotcue/cue fix
 
 Cue and hotcues 1–8 are *holdable momentaries*. The preset binds **both**
@@ -254,7 +285,9 @@ xbox-dj-midi --sim-udp        # drive live from easysmx-x15-sim UDP telemetry
                               # (default 127.0.0.1:45822, or HOST:PORT / PORT;
                               # no uinput root access needed)
 xbox-dj-midi --self-test      # 71-check synthetic run on the real ALSA port
-xbox-dj-midi --monitor        # live 2D console dashboard (q / Ctrl-C to quit)
+xbox-dj-midi --monitor        # live console dashboard (auto 1P 2D/4D & 2P B2B; q / Ctrl-C to quit)
+xbox-dj-midi --4deck          # force 1P 4-Deck mode (ignore mixxx.cfg show_4decks)
+xbox-dj-midi --2deck          # force 1P 2-Deck mode (ignore mixxx.cfg show_4decks)
 xbox-dj-midi --verbose        # plain-text MIDI stream instead of dashboard
 ```
 
@@ -277,6 +310,7 @@ dongle stuck in idle (receiver-update) mode and prints recovery steps
 | `mixxx/Xbox_DJ_MIDI.midi.js` | Mixxx controller script |
 | `config/config.json` | Default tuning incl. nav timing |
 | `config/hud_layout.json` | 47 HUD boxes (45 controls + two jog rings) for `xbox-dj-hud` |
+| `config/hud_layout_4deck.json` | 4-deck HUD boxes (Decks 1–4 + jog rings) for `xbox-dj-hud` |
 | `scripts/xbox-dj-start` | Run bridge + HUD + Mixxx with clean shutdown |
 | `scripts/install-system.sh` | One-time Mixxx + udev install (sudo) |
 | `scripts/verify_e2e.py` | Full closed-loop verification (ctest + ALSA capture + mapping test) |

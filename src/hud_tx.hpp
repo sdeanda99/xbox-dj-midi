@@ -23,7 +23,7 @@ public:
     HudTx(const HudTx&) = delete;
     HudTx& operator=(const HudTx&) = delete;
 
-    // Single-player snapshot (1P mode).
+    // Single-player snapshot (1P 2-Deck or 4-Deck mode).
     void tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
               unsigned long long now_ms);
 

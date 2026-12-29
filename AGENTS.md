@@ -7,7 +7,7 @@ Directions for people and coding agents working on Linux, macOS or Windows.
 | System | State |
 | --- | --- |
 | Linux (Arch / Omarchy, Hyprland) | Supported. The original platform. |
-| macOS (Apple silicon) | Supported. |
+| macOS (Apple silicon) | Supported. The overlay boxes are not yet calibrated for the 4-deck skin. |
 | Windows | Not ported. It will not build yet. |
 
 ## Linux
@@ -43,7 +43,7 @@ The simulator skips the SDL button-reading step, so button layout changes need a
 | Mapping logic | `src/mapper.*` | | |
 | MIDI output | `src/midi_out.hpp` | `midi_out.cpp` (ALSA) | `midi_out_coremidi.cpp` |
 | Overlay | `src/hud_core.hpp` | `hud_overlay.cpp` (GTK layer shell) | `hud_macos.mm` (Cocoa) |
-| Overlay box positions | | `config/hud_layout.json` | `config/hud_layout.macos.json` |
+| Overlay box positions | | `config/hud_layout.json`, `hud_layout_4deck.json` | `config/hud_layout.macos.json` (2-deck only) |
 | Device probe | | `usb_probe.cpp` | `usb_probe.cpp` (IOKit) |
 
 ## Porting to Windows

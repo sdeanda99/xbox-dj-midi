@@ -505,9 +505,10 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         idle(1);
     }
 
-    // --- P6: visit all 45 nodes: turn every KNOB, press every BTN ---
+    // --- P6: visit all 45 2-deck nodes: turn every KNOB, press every BTN ---
     {
-        std::vector<bool> visited(xboxdj::kNodeCount, false);
+        constexpr int kTwoDeckNodeCount = 45;
+        std::vector<bool> visited(kTwoDeckNodeCount, false);
         visited[mapper.focused()] = true;
         int visited_count = 1;
         bool sweep_ok = walk_ok;
@@ -571,9 +572,9 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             if (sweep_note.empty())
                 sweep_note = std::string("service failed at ") + label_of(mapper.focused());
         }
-        while (visited_count < xboxdj::kNodeCount) {
+        while (visited_count < kTwoDeckNodeCount) {
             auto probe = bfs_path(mapper.focused(),
-                                  [&](xboxdj::NodeId n) { return !visited[n]; });
+                                  [&](xboxdj::NodeId n) { return n < kTwoDeckNodeCount && !visited[n]; });
             if (!probe) {
                 sweep_ok = false;
                 if (sweep_note.empty()) sweep_note = "no unvisited node reachable";
@@ -616,12 +617,12 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             if (e.type == xboxdj::MidiEvent::Type::ControlChange)
                 cc_pairs.insert(e.channel * 16 + e.data1);
         bool latches_moved = true;
-        for (int i = 0; i < xboxdj::kNodeCount; ++i) {
+        for (int i = 0; i < kTwoDeckNodeCount; ++i) {
             const xboxdj::Node& n = xboxdj::kNodes[i];
             if (n.knob && mapper.knob_value(n.channel, n.cc) == n.def) latches_moved = false;
         }
         add("P6 sweep all 45 nodes", "45 visited, 19 unique CCs, latches moved",
-            sweep_ok && visited_count == xboxdj::kNodeCount && cc_pairs.size() == 19 &&
+            sweep_ok && visited_count == kTwoDeckNodeCount && cc_pairs.size() == 19 &&
                 latches_moved,
             "visited=" + std::to_string(visited_count) + " cc_pairs=" +
                 std::to_string(cc_pairs.size()) +
@@ -1361,6 +1362,162 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 " rst=" + std::to_string(rst_val));
         g = xboxdj::GamepadInput{};
         run(g, 1);
+    }
+
+    // --- P14: v4.0 1P 4-Deck (fresh Mapper emitting on the real ALSA port) ---
+    {
+        xboxdj::Mapper m4(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        std::vector<xboxdj::MidiEvent> p14;
+        auto run4 = [&](const xboxdj::GamepadInput& in, int frames) {
+            for (int i = 0; i < frames; ++i) {
+                for (const auto& ev : m4.update(in)) {
+                    p14.push_back(ev);
+                    all.push_back(ev);
+                    send_event(midi, ev, delay_ms);
+                }
+            }
+        };
+        auto idle4 = [&](int frames) { run4(xboxdj::GamepadInput{}, frames); };
+        auto nav4 = [&](float lx, float ly) {
+            xboxdj::GamepadInput g;
+            g.leftx = lx;
+            g.lefty = ly;
+            run4(g, 1);
+            idle4(1);
+        };
+        auto win4 = [&](std::size_t mark) {
+            return std::vector<xboxdj::MidiEvent>(p14.begin() + static_cast<long>(mark), p14.end());
+        };
+        auto has_cc = [](const std::vector<xboxdj::MidiEvent>& w, int ch, int cc) {
+            for (const auto& e : w)
+                if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == ch &&
+                    e.data1 == cc)
+                    return true;
+            return false;
+        };
+
+        // 1. Navigate CROSSFADER -> D1_EQ_LOW, LB flip D1 -> D3, turn D3 LoEq (ch3 CC4).
+        nav4(0.0f, -1.0f); // CROSSFADER -> D1_VOL
+        nav4(0.0f, -1.0f); // -> D1_PFL
+        nav4(0.0f, -1.0f); // -> D1_FILTER
+        nav4(0.0f, -1.0f); // -> D1_EQ_LOW
+        xboxdj::GamepadInput g;
+        g.lb = true;
+        run4(g, 1);
+        idle4(1);
+        std::size_t mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.righty = -1.0f;
+        run4(g, 4);
+        idle4(1);
+        auto w1 = win4(mark);
+        add("P14 v4.0 LB flip D1->D3 + LoEq ch3 CC4", "D3_EQ_LOW active, ch3 CC4 > 64",
+            m4.focused() == xboxdj::D3_EQ_LOW && m4.active_deck() == 3 &&
+                has_cc(w1, 3, 4) && m4.knob_value(3, 4) > 64,
+            "focused=" + label_of(m4.focused()) + " lo3=" + std::to_string(m4.knob_value(3, 4)));
+
+        // 2. LB + Right Stick same-side D3<->D1 Vol swap (ch3 CC7 + ch0 CC7).
+        g = xboxdj::GamepadInput{};
+        g.back = true; // -> D3_FILTER (dual-swap resolves to Vol)
+        run4(g, 1);
+        idle4(1);
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rightx = 1.0f;
+        run4(g, 3);
+        const bool lb_swap_ok = m4.dual_swap_left_deck() == 3 && m4.dual_swap_right_deck() == 1 &&
+                                m4.dual_swap_cc() == 7 && m4.scratch_deck() == 0;
+        idle4(1);
+        auto w2 = win4(mark);
+        add("P14 v4.0 LB+RStick D3<->D1 Vol swap", "ch3+ch0 CC7, no deck flip",
+            lb_swap_ok && has_cc(w2, 3, 7) && has_cc(w2, 0, 7) &&
+                m4.focused() == xboxdj::D3_FILTER && m4.active_deck() == 3,
+            "d3=" + std::to_string(m4.knob_value(3, 7)) +
+                " d1=" + std::to_string(m4.knob_value(0, 7)));
+
+        // 3. RB + Right Stick same-side D2<->D4 HiEq swap (ch1 CC2 + ch4 CC2).
+        nav4(0.0f, -1.0f); // D3_FILTER -> D3_EQ_LOW
+        nav4(0.0f, -1.0f); // -> D3_EQ_MID
+        nav4(0.0f, -1.0f); // -> D3_EQ_HIGH
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.rb = true;
+        g.rightx = 1.0f;
+        run4(g, 3);
+        const bool rb_swap_ok = m4.dual_swap_left_deck() == 2 && m4.dual_swap_right_deck() == 4 &&
+                                m4.dual_swap_cc() == 2 && m4.scratch_deck() == 0;
+        idle4(1);
+        auto w3 = win4(mark);
+        add("P14 v4.0 RB+RStick D2<->D4 HiEq swap", "ch1+ch4 CC2, no deck flip",
+            rb_swap_ok && has_cc(w3, 1, 2) && has_cc(w3, 4, 2) &&
+                m4.focused() == xboxdj::D3_EQ_HIGH && m4.active_deck() == 3,
+            "d2=" + std::to_string(m4.knob_value(1, 2)) +
+                " d4=" + std::to_string(m4.knob_value(4, 2)));
+
+        // 4. LB + RB + Right Stick cross-side D3<->D4 LoEq swap (ch3 CC4 + ch4 CC4).
+        // Tap RB twice to switch right_deck_ 2 -> 4, then step down to D4_EQ_LOW.
+        g = xboxdj::GamepadInput{};
+        g.rb = true;
+        run4(g, 1);
+        idle4(1);
+        g = xboxdj::GamepadInput{};
+        g.rb = true;
+        run4(g, 1);
+        idle4(1);
+        nav4(0.0f, 1.0f); // D4_EQ_HIGH -> D4_EQ_MID
+        nav4(0.0f, 1.0f); // -> D4_EQ_LOW
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        g.rightx = 1.0f;
+        run4(g, 3);
+        const bool cross_ok = m4.dual_swap_left_deck() == 3 && m4.dual_swap_right_deck() == 4 &&
+                              m4.dual_swap_cc() == 4;
+        idle4(1);
+        auto w4 = win4(mark);
+        add("P14 v4.0 LB+RB+RStick D3<->D4 LoEq swap", "ch3+ch4 CC4",
+            cross_ok && has_cc(w4, 3, 4) && has_cc(w4, 4, 4),
+            "d3=" + std::to_string(m4.knob_value(3, 4)) +
+                " d4=" + std::to_string(m4.knob_value(4, 4)));
+
+        // 5. X + A arbitrary-pair drop-cut D3 -> D4 (ch3 note 70 + ch4 note 72).
+        g = xboxdj::GamepadInput{};
+        g.lb = true; // focus D3_EQ_LOW (left_deck=3, right_deck=4)
+        run4(g, 1);
+        idle4(1);
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run4(g, 1);
+        g.a = true;
+        run4(g, 1);
+        idle4(1);
+        auto w5 = win4(mark);
+        add("P14 v4.0 X+A drop-cut D3->D4", "ch3 note 70 + ch4 note 72, active=4",
+            count_note(w5, xboxdj::MidiEvent::Type::NoteOn, 3, 70) == 1 &&
+                count_note(w5, xboxdj::MidiEvent::Type::NoteOn, 4, 72) == 1 &&
+                m4.knob_value(3, 7) == 0 && m4.knob_value(4, 7) == 100 &&
+                m4.knob_value(2, 8) == 64 && m4.active_deck() == 4,
+            m4.last_event());
+
+        // 6. Validate all P14 MIDI bytes & zero stuck NoteOns + ALSA delivery.
+        bool valid_midi = true;
+        std::unordered_set<int> open_notes;
+        for (const auto& e : p14) {
+            if (e.channel > 4 || e.data1 > 127 || e.data2 > 127) valid_midi = false;
+            const int key = e.channel * 256 + e.data1;
+            if (e.type == xboxdj::MidiEvent::Type::NoteOn && e.data2 > 0) open_notes.insert(key);
+            else if (e.type == xboxdj::MidiEvent::Type::NoteOff ||
+                     (e.type == xboxdj::MidiEvent::Type::NoteOn && e.data2 == 0))
+                open_notes.erase(key);
+        }
+        add("P14 v4.0 MIDI valid, 0 stuck notes, ALSA ok", "valid bytes, open=0, 0 errors",
+            valid_midi && open_notes.empty() && midi.events_sent() == all.size() &&
+                midi.send_errors() == 0,
+            "events=" + std::to_string(p14.size()) + " open=" +
+                std::to_string(open_notes.size()) + " errs=" + std::to_string(midi.send_errors()));
     }
 
     // ---- Report ----
