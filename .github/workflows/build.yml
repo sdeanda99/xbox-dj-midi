@@ -1,0 +1,32 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed git base-devel cmake pkgconf sdl3 alsa-lib gtk4 gtk4-layer-shell json-glib cairo pango
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+          test -x build/xbox-dj-hud
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install sdl3 cmake pkgconf cairo pango json-glib
+      - run: |
+          cmake -S . -B build
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+          test -x build/xbox-dj-hud

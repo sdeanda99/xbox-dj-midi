@@ -1,5 +1,7 @@
 # xbox-dj-midi — Spatial Console v3.7
 
+Developing on Linux, macOS or Windows: see [AGENTS.md](AGENTS.md).
+
 Xbox wireless DJ controller → MIDI bridge for [Mixxx 2.5](https://www.mixxx.org).
 The controller talks to the PC through its `1a34:f517` USB dongle. This tool
 reads the gamepad via SDL3 and translates it into a **45-node spatial graph
