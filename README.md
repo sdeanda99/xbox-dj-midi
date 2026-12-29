@@ -145,16 +145,19 @@ ch 3 = Master/Library, ch 4 = D3, ch 5 = D4).
 - **Smart `LB` / `RB` switching**: A pure tap on **LB** jumps to the Left stack
   (or flips `D1↔D3` when already on it); **RB** jumps to the Right stack (or
   flips `D2↔D4`).
-- **Dual Volume / EQ swaps**:
+- **Mirror-symmetric Dual Volume / EQ swaps**:
   - `LB + Right Stick` swaps the Left stack (`D3↔D1`).
-  - `RB + Right Stick` swaps the Right stack (`D2↔D4`).
-  - `LB + RB + Right Stick` swaps across sides (`left_deck↔right_deck`).
+  - `RB + Left Stick` swaps the Right stack (`D2↔D4`).
+  - `LB + RB + Right Stick` swaps the outer pair (`D3↔D4`) when focused on `D3`
+    or `D4`, and the inner pair (`D1↔D2`) when focused on `D1` or `D2`.
   - Focused on Hi/Mid/Lo EQ swaps that EQ band; elsewhere swaps Volume. The
     HUD highlights both decks being swapped and suppresses the single-bumper
     override banner while a dual swap is active.
-- **Left-Stick-only vinyl scratch**: While holding `LB` or `RB` in 1P 4-deck
-  mode, **Left Stick** spins the scratch wheel (Right Stick is reserved for
-  same-side dual swap).
+- **Mirror-symmetric per-hand vinyl scratch**: In 1P 4-deck mode, each bumper
+  scratches with its matching hand's stick while reserving the opposite stick
+  for same-side dual swap:
+  - Hold `LB + Left Stick` to scratch the Left deck (`D1` or `D3`).
+  - Hold `RB + Right Stick` to scratch the Right deck (`D2` or `D4`).
 - **4-Deck Library Picker & HUD**: Stage 3 of Library Mode displays a centered
   4-pill card (`DECK 3 | DECK 1 | DECK 2 | DECK 4`, Left Stick / LB / RB to pick,
   A to load, B to go back). Control highlights use distinct deck colors (D1
