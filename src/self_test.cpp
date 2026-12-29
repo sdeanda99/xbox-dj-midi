@@ -1436,26 +1436,26 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             "d3=" + std::to_string(m4.knob_value(3, 7)) +
                 " d1=" + std::to_string(m4.knob_value(0, 7)));
 
-        // 3. RB + Right Stick same-side D2<->D4 HiEq swap (ch1 CC2 + ch4 CC2).
+        // 3. RB + Left Stick same-side D2<->D4 HiEq swap (ch1 CC2 + ch4 CC2).
         nav4(0.0f, -1.0f); // D3_FILTER -> D3_EQ_LOW
         nav4(0.0f, -1.0f); // -> D3_EQ_MID
         nav4(0.0f, -1.0f); // -> D3_EQ_HIGH
         mark = p14.size();
         g = xboxdj::GamepadInput{};
         g.rb = true;
-        g.rightx = 1.0f;
+        g.leftx = 1.0f;
         run4(g, 3);
         const bool rb_swap_ok = m4.dual_swap_left_deck() == 2 && m4.dual_swap_right_deck() == 4 &&
                                 m4.dual_swap_cc() == 2 && m4.scratch_deck() == 0;
         idle4(1);
         auto w3 = win4(mark);
-        add("P14 v4.0 RB+RStick D2<->D4 HiEq swap", "ch1+ch4 CC2, no deck flip",
+        add("P14 v4.0 RB+LStick D2<->D4 HiEq swap", "ch1+ch4 CC2, no deck flip",
             rb_swap_ok && has_cc(w3, 1, 2) && has_cc(w3, 4, 2) &&
                 m4.focused() == xboxdj::D3_EQ_HIGH && m4.active_deck() == 3,
             "d2=" + std::to_string(m4.knob_value(1, 2)) +
                 " d4=" + std::to_string(m4.knob_value(4, 2)));
 
-        // 4. LB + RB + Right Stick cross-side D3<->D4 LoEq swap (ch3 CC4 + ch4 CC4).
+        // 4. LB + RB + Right Stick polar-mirror Outer Pair D3<->D4 LoEq swap (ch3 CC4 + ch4 CC4).
         // Tap RB twice to switch right_deck_ 2 -> 4, then step down to D4_EQ_LOW.
         g = xboxdj::GamepadInput{};
         g.rb = true;
@@ -1477,10 +1477,30 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                               m4.dual_swap_cc() == 4;
         idle4(1);
         auto w4 = win4(mark);
-        add("P14 v4.0 LB+RB+RStick D3<->D4 LoEq swap", "ch3+ch4 CC4",
-            cross_ok && has_cc(w4, 3, 4) && has_cc(w4, 4, 4),
+        add("P14 v4.0 LB+RB+RStick D3<->D4 LoEq swap", "ch3+ch4 CC4, ch0/ch1 untouched",
+            cross_ok && has_cc(w4, 3, 4) && has_cc(w4, 4, 4) &&
+                !has_cc(w4, 0, 4) && !has_cc(w4, 1, 4),
             "d3=" + std::to_string(m4.knob_value(3, 4)) +
                 " d4=" + std::to_string(m4.knob_value(4, 4)));
+
+        // 4b. RB + Right Stick scratch on right_deck_ = 4 (ch4 note 56 + CC11).
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.rb = true;
+        g.rightx = 0.8f;
+        run4(g, 1);
+        const bool rb_scr_on = m4.scratch_deck() == 4 && !m4.dual_swap_active();
+        g.rightx = static_cast<float>(0.8 * std::cos(-0.3));
+        g.righty = static_cast<float>(0.8 * std::sin(-0.3));
+        run4(g, 1);
+        idle4(1);
+        auto w4s = win4(mark);
+        add("P14 v4.0 RB+RStick scratch D4", "ch4 note 56 On/Off + CC11",
+            rb_scr_on && m4.scratch_deck() == 0 &&
+                count_note(w4s, xboxdj::MidiEvent::Type::NoteOn, 4, 56) == 1 &&
+                count_note(w4s, xboxdj::MidiEvent::Type::NoteOff, 4, 56) == 1 &&
+                has_cc(w4s, 4, 11),
+            "scr_on=" + std::to_string(rb_scr_on) + " cc11=" + std::to_string(has_cc(w4s, 4, 11)));
 
         // 5. X + A arbitrary-pair drop-cut D3 -> D4 (ch3 note 70 + ch4 note 72).
         g = xboxdj::GamepadInput{};

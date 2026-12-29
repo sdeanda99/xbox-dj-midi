@@ -2648,7 +2648,8 @@ static void test_v40_1p_4deck() {
                   std::string("v40 LB release after swap does NOT flip deck on ") + sn.name);
         }
 
-        // 5b. RB + Right Stick: Right same-side swap D2(ch1) <-> D4(ch4) on Vol and Hi/Mid/Lo EQ.
+        // 5b. RB + Left Stick: Right same-side swap D2(ch1) <-> D4(ch4) on Vol, Filter fallback, and Hi/Mid/Lo EQ
+        //     (both horizontal & vertical stick up/down, Left Stick nav frozen, 0 scratch events).
         const SwapNode rb_nodes[] = {
             {xboxdj::D2_VOL, xboxdj::DualSwapTarget::Vol, 7, "Vol"},
             {xboxdj::D4_FILTER, xboxdj::DualSwapTarget::Vol, 7, "Filter->Vol"},
@@ -2662,93 +2663,190 @@ static void test_v40_1p_4deck() {
             const int pre_deck = m.active_deck();
             GamepadInput g;
             g.rb = true;
-            g.rightx = 1.0f; // D2 -> 0, D4 -> 127
+            g.leftx = 1.0f; // D2 -> 0, D4 -> 127
             auto evs = run_col(m, g, 4);
             check(m.dual_swap_active() && m.dual_swap_target() == sn.target &&
                       m.dual_swap_cc() == sn.cc && m.dual_swap_left_deck() == 2 &&
                       m.dual_swap_right_deck() == 4 && m.scratch_deck() == 0 &&
+                      m.focused() == sn.node &&
                       count_note(evs, MidiEvent::Type::NoteOn, 1, 56) == 0 &&
                       count_note(evs, MidiEvent::Type::NoteOn, 4, 56) == 0 &&
                       m.knob_value(1, sn.cc) == 0 && m.knob_value(4, sn.cc) == 127 &&
                       !cc_values(evs, 1, sn.cc).empty() && !cc_values(evs, 4, sn.cc).empty(),
-                  std::string("v40 RB+RStick swaps D2(ch1)->0 <-> D4(ch4)->127 on ") + sn.name);
-            g.rightx = -1.0f;
-            run_col(m, g, 4);
-            check(m.knob_value(1, sn.cc) == 127 && m.knob_value(4, sn.cc) == 0,
-                  std::string("v40 RB+RStick left reverses full 0..127 on ") + sn.name);
+                  std::string("v40 RB+LStick right swaps D2(ch1)->0 <-> D4(ch4)->127 on ") + sn.name);
+            g.leftx = -1.0f; // reverse: D2 -> 127, D4 -> 0
+            auto ev_l = run_col(m, g, 4);
+            check(m.knob_value(1, sn.cc) == 127 && m.knob_value(4, sn.cc) == 0 &&
+                      m.focused() == sn.node &&
+                      !cc_values(ev_l, 1, sn.cc).empty() && !cc_values(ev_l, 4, sn.cc).empty(),
+                  std::string("v40 RB+LStick left reverses full 0..127 on ") + sn.name);
+            // Vertical stick: up (-lefty) raises active_deck to 127 and lowers partner to 0;
+            // down (+lefty) lowers active_deck to 0 and raises partner to 127.
+            // Start from (D2=127, D4=0) so the first vertical move always traverses full 0..127.
+            g.leftx = 0.0f;
+            const bool active_is_d4 = (pre_deck == 4);
+            const float first_y = active_is_d4 ? -1.0f : 1.0f;
+            const float second_y = -first_y;
+            g.lefty = first_y;
+            auto ev_v1 = run_col(m, g, 4);
+            check(m.focused() == sn.node && m.scratch_deck() == 0 &&
+                      m.knob_value(1, sn.cc) == 0 && m.knob_value(4, sn.cc) == 127 &&
+                      !cc_values(ev_v1, 1, sn.cc).empty() && !cc_values(ev_v1, 4, sn.cc).empty(),
+                  std::string("v40 RB+LStick ") + (first_y < 0 ? "up" : "down") +
+                      " drives D2->0, D4->127 (active=D" + std::to_string(pre_deck) +
+                      ") on " + sn.name);
+            g.lefty = second_y;
+            auto ev_v2 = run_col(m, g, 4);
+            check(m.focused() == sn.node && m.scratch_deck() == 0 &&
+                      m.knob_value(1, sn.cc) == 127 && m.knob_value(4, sn.cc) == 0 &&
+                      !cc_values(ev_v2, 1, sn.cc).empty() && !cc_values(ev_v2, 4, sn.cc).empty(),
+                  std::string("v40 RB+LStick ") + (second_y < 0 ? "up" : "down") +
+                      " drives D2->127, D4->0 (active=D" + std::to_string(pre_deck) +
+                      ") on " + sn.name);
             run_col(m, GamepadInput{}, 1);
             check(!m.dual_swap_active() && m.focused() == sn.node && m.active_deck() == pre_deck,
                   std::string("v40 RB release after swap does NOT flip deck on ") + sn.name);
         }
 
-        // 5c. LB + RB + Right Stick: ALL 4 cross-side combos (D1<->D2, D3<->D2, D1<->D4, D3<->D4) on Vol & EQ.
-        struct CrossPair { int left_d; int right_d; NodeId vol_node; NodeId eq_node; const char* tag; };
-        const CrossPair cross_pairs[] = {
-            {1, 2, xboxdj::D1_VOL, xboxdj::D1_EQ_MID, "D1<->D2"},
-            {3, 2, xboxdj::D3_VOL, xboxdj::D3_EQ_LOW, "D3<->D2"},
-            {1, 4, xboxdj::D1_VOL, xboxdj::D1_EQ_HIGH, "D1<->D4"},
-            {3, 4, xboxdj::D3_VOL, xboxdj::D3_EQ_LOW, "D3<->D4"},
-        };
-        for (const auto& cp : cross_pairs) {
+        // 5c. Polar-mirror LB + RB + Right Stick:
+        //     D1/D2 focus (or CROSSFADER w/ active 1/2) -> ALWAYS Inner Pair D1 <-> D2 (ch0/ch1).
+        //     D3/D4 focus (or CROSSFADER w/ active 3/4) -> ALWAYS Outer Pair D3 <-> D4 (ch3/ch4).
+        {
+            struct PolarCase {
+                NodeId node;
+                int left_d;
+                int right_d;
+                int cc;
+                const char* tag;
+            };
+            const PolarCase polar_cases[] = {
+                {xboxdj::D1_VOL,     1, 2, 7, "D1_VOL->D1<->D2"},
+                {xboxdj::D2_VOL,     1, 2, 7, "D2_VOL->D1<->D2"},
+                {xboxdj::D1_EQ_MID,  1, 2, 3, "D1_EQ_MID->D1<->D2"},
+                {xboxdj::D2_EQ_MID,  1, 2, 3, "D2_EQ_MID->D1<->D2"},
+                {xboxdj::D3_VOL,     3, 4, 7, "D3_VOL->D3<->D4"},
+                {xboxdj::D4_VOL,     3, 4, 7, "D4_VOL->D3<->D4"},
+                {xboxdj::D3_EQ_HIGH, 3, 4, 2, "D3_EQ_HIGH->D3<->D4"},
+                {xboxdj::D4_EQ_LOW,  3, 4, 4, "D4_EQ_LOW->D3<->D4"},
+            };
+            for (const auto& pc : polar_cases) {
+                Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+                check(walk_4d(m, pc.node), std::string("v40 polar walk to ") + pc.tag);
+                const int lch = xboxdj::deck_to_channel(pc.left_d);
+                const int rch = xboxdj::deck_to_channel(pc.right_d);
+                const int other_lch = pc.left_d == 1 ? 3 : 0;
+                const int other_rch = pc.right_d == 2 ? 4 : 1;
+                GamepadInput g;
+                g.lb = true;
+                g.rb = true;
+                g.rightx = 1.0f;
+                auto ev = run_col(m, g, 4);
+                check(m.dual_swap_left_deck() == pc.left_d && m.dual_swap_right_deck() == pc.right_d &&
+                          m.dual_swap_cc() == pc.cc &&
+                          m.knob_value(lch, pc.cc) == 0 && m.knob_value(rch, pc.cc) == 127 &&
+                          !cc_values(ev, lch, pc.cc).empty() && !cc_values(ev, rch, pc.cc).empty() &&
+                          cc_values(ev, other_lch, pc.cc).empty() &&
+                          cc_values(ev, other_rch, pc.cc).empty(),
+                      std::string("v40 polar LB+RB+RStick ") + pc.tag + " (other pair untouched)");
+                run_col(m, GamepadInput{}, 1);
+            }
+
+            // Walking via Left Stick from D3_EQ_LOW -> D1_EQ_LOW -> D2_EQ_LOW -> D4_EQ_LOW:
+            // LB+RB+RStick MUST still swap Outer Pair D3 <-> D4 (ch3 CC4 & ch4 CC4, ch0/ch1 untouched).
             Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
-            // Seed left_deck_ and right_deck_ cleanly using LB/RB without walking over the paired deck.
-            check(walk_4d(m, xboxdj::D1_VOL),
-                  std::string("v40 cross-swap anchor D1 ") + cp.tag);
-            if (cp.left_d == 3) tap_lb(m);       // D1 -> D3 (left=3)
-            tap_rb(m);                            // -> D2 (right=2)
-            if (cp.right_d == 4) tap_rb(m);       // D2 -> D4 (right=4)
-            tap_lb(m);                            // -> D<left_d>_VOL
-            check(m.left_deck() == cp.left_d && m.right_deck() == cp.right_d &&
-                      m.focused() == cp.vol_node,
-                  std::string("v40 cross-swap left/right decks armed ") + cp.tag);
-
-            const int lch = xboxdj::deck_to_channel(cp.left_d);
-            const int rch = xboxdj::deck_to_channel(cp.right_d);
-
-            // Vol swap
+            check(walk_4d(m, xboxdj::D3_EQ_LOW), "v40 polar-walk start D3_EQ_LOW");
+            check(step_dir(m, 1, 1) == xboxdj::D1_EQ_LOW, "v40 polar-walk D3_EQ_LOW -> D1_EQ_LOW");
+            check(step_dir(m, 1, 1) == xboxdj::D2_EQ_LOW, "v40 polar-walk D1_EQ_LOW -> D2_EQ_LOW");
+            check(step_dir(m, 1, 1) == xboxdj::D4_EQ_LOW, "v40 polar-walk D2_EQ_LOW -> D4_EQ_LOW");
             GamepadInput g;
             g.lb = true;
             g.rb = true;
             g.rightx = 1.0f;
-            auto ev_vol = run_col(m, g, 4);
-            check(m.dual_swap_left_deck() == cp.left_d && m.dual_swap_right_deck() == cp.right_d &&
-                      m.dual_swap_cc() == 7 && m.knob_value(lch, 7) == 0 &&
-                      m.knob_value(rch, 7) == 127 &&
-                      !cc_values(ev_vol, lch, 7).empty() && !cc_values(ev_vol, rch, 7).empty(),
-                  std::string("v40 LB+RB+RStick Vol swap ") + cp.tag);
+            auto ev_outer = run_col(m, g, 4);
+            check(m.dual_swap_left_deck() == 3 && m.dual_swap_right_deck() == 4 &&
+                      m.dual_swap_cc() == 4 &&
+                      m.knob_value(3, 4) == 0 && m.knob_value(4, 4) == 127 &&
+                      !cc_values(ev_outer, 3, 4).empty() && !cc_values(ev_outer, 4, 4).empty() &&
+                      cc_values(ev_outer, 0, 4).empty() && cc_values(ev_outer, 1, 4).empty(),
+                  "v40 polar-walk D3->D1->D2->D4_EQ_LOW: LB+RB+RStick swaps Outer D3<->D4 (ch0/ch1 untouched)");
             run_col(m, GamepadInput{}, 1);
 
-            // EQ swap: step straight up along the same deck's mixer column (VOL->PFL->FILTER->LOW->MID->HIGH)
-            // so left_deck_/right_deck_ stay untouched.
-            const int eq_steps = cp.eq_node == xboxdj::D1_EQ_HIGH ? 5
-                                 : cp.eq_node == xboxdj::D1_EQ_MID ? 4 : 3;
-            for (int s = 0; s < eq_steps; ++s) step_dir(m, 2, -1);
-            check(m.focused() == cp.eq_node, std::string("v40 cross-swap EQ node ") + cp.tag);
-            const int eq_cc = cp.eq_node == xboxdj::D1_EQ_HIGH ? 2
-                              : cp.eq_node == xboxdj::D1_EQ_MID ? 3 : 4;
+            // From CROSSFADER while active_deck == 3 -> swaps Outer Pair D3 <-> D4 (ch3/ch4 CC7).
+            check(walk_4d(m, xboxdj::D3_VOL), "v40 polar xfade seed D3_VOL");
+            check(step_dir(m, 2, 1) == xboxdj::CROSSFADER && m.active_deck() == 3,
+                  "v40 polar xfade down to CROSSFADER with active_deck=3");
             g = GamepadInput{};
             g.lb = true;
             g.rb = true;
             g.rightx = 1.0f;
-            auto ev_eq = run_col(m, g, 4);
-            check(m.dual_swap_left_deck() == cp.left_d && m.dual_swap_right_deck() == cp.right_d &&
-                      m.dual_swap_cc() == eq_cc && m.knob_value(lch, eq_cc) == 0 &&
-                      m.knob_value(rch, eq_cc) == 127 &&
-                      !cc_values(ev_eq, lch, eq_cc).empty() && !cc_values(ev_eq, rch, eq_cc).empty(),
-                  std::string("v40 LB+RB+RStick EQ swap ") + cp.tag);
+            auto ev_xf3 = run_col(m, g, 4);
+            check(m.dual_swap_left_deck() == 3 && m.dual_swap_right_deck() == 4 &&
+                      m.dual_swap_cc() == 7 &&
+                      m.knob_value(3, 7) == 0 && m.knob_value(4, 7) == 127 &&
+                      !cc_values(ev_xf3, 3, 7).empty() && !cc_values(ev_xf3, 4, 7).empty() &&
+                      cc_values(ev_xf3, 0, 7).empty() && cc_values(ev_xf3, 1, 7).empty(),
+                  "v40 CROSSFADER active_deck=3: LB+RB+RStick swaps Outer D3<->D4");
+            run_col(m, GamepadInput{}, 1);
+
+            // From CROSSFADER while active_deck == 1 -> swaps Inner Pair D1 <-> D2 (ch0/ch1 CC7).
+            check(walk_4d(m, xboxdj::D1_VOL), "v40 polar xfade seed D1_VOL");
+            check(step_dir(m, 2, 1) == xboxdj::CROSSFADER && m.active_deck() == 1,
+                  "v40 polar xfade down to CROSSFADER with active_deck=1");
+            g = GamepadInput{};
+            g.lb = true;
+            g.rb = true;
+            g.rightx = 1.0f;
+            auto ev_xf1 = run_col(m, g, 4);
+            check(m.dual_swap_left_deck() == 1 && m.dual_swap_right_deck() == 2 &&
+                      m.dual_swap_cc() == 7 &&
+                      m.knob_value(0, 7) == 0 && m.knob_value(1, 7) == 127 &&
+                      !cc_values(ev_xf1, 0, 7).empty() && !cc_values(ev_xf1, 1, 7).empty() &&
+                      cc_values(ev_xf1, 3, 7).empty() && cc_values(ev_xf1, 4, 7).empty(),
+                  "v40 CROSSFADER active_deck=1: LB+RB+RStick swaps Inner D1<->D2");
             run_col(m, GamepadInput{}, 1);
         }
 
-        // 5d. Scratch with Left Stick only (ch 0/3/1/4) + clean transition into same-side swap.
+        // 5d. Mirror-symmetric single-bumper Scratch (LB+LStick Left, RB+RStick Right)
+        //     + clean mid-scratch transition into same-side swap on BOTH sides.
         {
-            Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
-            check(walk_4d(m, xboxdj::D3_VOL), "v40 scratch test seed left=3");
-            check(walk_4d(m, xboxdj::D4_VOL), "v40 scratch test seed right=4");
             const double kR = 0.8;
             const double kStep = 0.3;
 
-            // LB + Left Stick scratches left_deck_ = 3 (ch 3).
+            // Default D1 / D2 scratch (ch 0 / ch 1).
+            Mapper m12(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
             GamepadInput g;
+            g.lb = true;
+            place_stick(g, 1, 0.0, kR);
+            auto l1 = run_col(m12, g, 1);
+            place_stick(g, 1, -kStep, kR);
+            auto l2 = run_col(m12, g, 1);
+            check(m12.scratch_deck() == 1 && count_note(l1, MidiEvent::Type::NoteOn, 0, 56) == 1 &&
+                      !cc_values(l2, 0, 11).empty(),
+                  "v40 LB + Left Stick scratches left_deck D1 (ch0)");
+            auto l_end = run_col(m12, GamepadInput{}, 1);
+            check(m12.scratch_deck() == 0 && count_note(l_end, MidiEvent::Type::NoteOff, 0, 56) == 1,
+                  "v40 LB release ends D1 scratch on ch0 note 56 NoteOff");
+
+            g = GamepadInput{};
+            g.rb = true;
+            place_stick(g, 2, 0.0, kR);
+            auto r12_1 = run_col(m12, g, 1);
+            place_stick(g, 2, -kStep, kR);
+            auto r12_2 = run_col(m12, g, 1);
+            check(m12.scratch_deck() == 2 && count_note(r12_1, MidiEvent::Type::NoteOn, 1, 56) == 1 &&
+                      !cc_values(r12_2, 1, 11).empty(),
+                  "v40 RB + Right Stick scratches right_deck D2 (ch1)");
+            auto r12_end = run_col(m12, GamepadInput{}, 1);
+            check(m12.scratch_deck() == 0 && count_note(r12_end, MidiEvent::Type::NoteOff, 1, 56) == 1,
+                  "v40 RB release ends D2 scratch on ch1 note 56 NoteOff");
+
+            // D3 / D4 scratch (ch 3 / ch 4) + mid-scratch transition to swap on BOTH sides.
+            Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+            check(walk_4d(m, xboxdj::D3_VOL), "v40 scratch test seed left=3");
+            check(walk_4d(m, xboxdj::D4_VOL), "v40 scratch test seed right=4");
+
+            // LB + Left Stick scratches left_deck_ = 3 (ch 3).
+            g = GamepadInput{};
             g.lb = true;
             place_stick(g, 1, 0.0, kR);
             auto s1 = run_col(m, g, 1);
@@ -2765,19 +2863,35 @@ static void test_v40_1p_4deck() {
                       m.dual_swap_active() && m.dual_swap_left_deck() == 3 &&
                       m.dual_swap_right_deck() == 1 && !cc_values(sw, 3, 7).empty() &&
                       !cc_values(sw, 0, 7).empty(),
-                  "v40 moving Right Stick mid-scratch ends scratch and enters D3<->D1 swap");
+                  "v40 LB mid-scratch Right Stick ends D3 scratch and enters D3<->D1 swap");
             run_col(m, GamepadInput{}, 1);
 
-            // RB + Left Stick scratches right_deck_ = 4 (ch 4).
+            // RB + Right Stick scratches right_deck_ = 4 (ch 4).
             g = GamepadInput{};
             g.rb = true;
-            place_stick(g, 1, 0.0, kR);
+            place_stick(g, 2, 0.0, kR);
             auto r1 = run_col(m, g, 1);
-            place_stick(g, 1, -kStep, kR);
+            place_stick(g, 2, -kStep, kR);
             auto r2 = run_col(m, g, 1);
             check(m.scratch_deck() == 4 && count_note(r1, MidiEvent::Type::NoteOn, 4, 56) == 1 &&
                       !cc_values(r2, 4, 11).empty(),
-                  "v40 RB + Left Stick scratches right_deck D4 (ch4)");
+                  "v40 RB + Right Stick scratches right_deck D4 (ch4)");
+
+            // Moving Left Stick mid-scratch cleanly ends scratch and enters D2<->D4 same-side swap!
+            g.leftx = 1.0f;
+            auto rsw = run_col(m, g, 1);
+            check(m.scratch_deck() == 0 && count_note(rsw, MidiEvent::Type::NoteOff, 4, 56) == 1 &&
+                      m.dual_swap_active() && m.dual_swap_left_deck() == 2 &&
+                      m.dual_swap_right_deck() == 4 && !cc_values(rsw, 1, 7).empty() &&
+                      !cc_values(rsw, 4, 7).empty(),
+                  "v40 RB mid-scratch Left Stick ends D4 scratch and enters D2<->D4 swap");
+            run_col(m, GamepadInput{}, 1);
+
+            // Pure RB + Right Stick release ends D4 scratch cleanly on ch4 note 56 NoteOff.
+            g = GamepadInput{};
+            g.rb = true;
+            place_stick(g, 2, 0.0, kR);
+            run_col(m, g, 1);
             auto r_end = run_col(m, GamepadInput{}, 1);
             check(m.scratch_deck() == 0 && count_note(r_end, MidiEvent::Type::NoteOff, 4, 56) == 1,
                   "v40 RB release ends D4 scratch on ch4 note 56 NoteOff");

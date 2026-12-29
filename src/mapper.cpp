@@ -875,11 +875,14 @@ constexpr double kScratchTicksPerRad = 128.0 / (2.0 * kPi);
 
 void Mapper::apply_circular_scratch(const GamepadInput& in, int ovr,
                                     std::vector<MidiEvent>& out) {
-    const double rL = std::hypot(static_cast<double>(in.leftx), static_cast<double>(in.lefty));
-    // In 1P 4-Deck mode, ONLY Left Stick triggers/tracks scratch (Right Stick is dual swap).
-    const double rR = is_1p_4deck()
-                          ? 0.0
-                          : std::hypot(static_cast<double>(in.rightx), static_cast<double>(in.righty));
+    const double raw_rL = std::hypot(static_cast<double>(in.leftx), static_cast<double>(in.lefty));
+    const double raw_rR = std::hypot(static_cast<double>(in.rightx), static_cast<double>(in.righty));
+    // In 1P 4-Deck mode, single-bumper controls are mirror-symmetric per hand:
+    //   LB (left hand):  Left Stick scratches, Right Stick swaps D3<->D1.
+    //   RB (right hand): Right Stick scratches, Left Stick swaps D2<->D4.
+    // In 2-deck and 2P modes, either stick can scratch.
+    const double rL = (is_1p_4deck() && in.rb && !in.lb) ? 0.0 : raw_rL;
+    const double rR = (is_1p_4deck() && in.lb && !in.rb) ? 0.0 : raw_rR;
     if (scratch_deck_ != 0 && scratch_deck_ != ovr) end_scratch(out);
 
     auto stick_xy = [&](int stick, double& sx, double& sy) {
@@ -1090,7 +1093,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
     }
     prev_x_ = in.x;
 
-    // ---- Dual-swap gating (cross-side LB+RB, or 1P 4-Deck single-bumper + RStick) ----
+    // ---- Dual-swap gating (cross-side LB+RB, or 1P 4-Deck single-bumper opposite stick) ----
     const bool cross_swap_gate = in.lb && in.rb && !library_mode();
     bool single_swap_gate = false;
     if (is_1p_4deck() && !cross_swap_gate && !library_mode() && !x_held_ && ovr != 0) {
@@ -1098,10 +1101,13 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
         if (single_bumper_swap_side_ != 0 && single_bumper_swap_side_ != cur_side) {
             single_bumper_swap_side_ = 0;
         }
-        const bool rstick_active =
-            std::fabs(static_cast<double>(in.rightx)) >= cfg_.deadzone ||
-            std::fabs(static_cast<double>(in.righty)) >= cfg_.deadzone;
-        if (single_bumper_swap_side_ == 0 && rstick_active) {
+        const double sx = (cur_side == 1) ? static_cast<double>(in.rightx)
+                                          : static_cast<double>(in.leftx);
+        const double sy = (cur_side == 1) ? static_cast<double>(in.righty)
+                                          : static_cast<double>(in.lefty);
+        const bool swap_stick_active =
+            std::fabs(sx) >= cfg_.deadzone || std::fabs(sy) >= cfg_.deadzone;
+        if (single_bumper_swap_side_ == 0 && swap_stick_active) {
             single_bumper_swap_side_ = cur_side;
             if (cur_side == 1) lb_used_ = true;
             else rb_used_ = true;
@@ -1113,8 +1119,19 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
 
     const bool vol_swap_gate = cross_swap_gate || single_swap_gate;
     if (cross_swap_gate) {
-        dual_swap_left_deck_ = lb_deck();
-        dual_swap_right_deck_ = rb_deck();
+        if (is_1p_4deck()) {
+            const int focus_d = kNodes[focused_].deck != 0 ? kNodes[focused_].deck : active_deck_;
+            if (focus_d == 3 || focus_d == 4) {
+                dual_swap_left_deck_ = 3;
+                dual_swap_right_deck_ = 4;
+            } else {
+                dual_swap_left_deck_ = 1;
+                dual_swap_right_deck_ = 2;
+            }
+        } else {
+            dual_swap_left_deck_ = lb_deck();
+            dual_swap_right_deck_ = rb_deck();
+        }
         dual_swap_target_ = resolve_dual_swap_target();
     } else if (single_swap_gate) {
         if (single_bumper_swap_side_ == 1) {
@@ -1208,7 +1225,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
         }
     }
 
-    // ---- Right stick: dual-deck Vol/EQ swap (LB+RB or 1P4D LB/RB+RStick), or focused knob. ----
+    // ---- Right stick: dual-deck Vol/EQ swap (LB+RB or 1P4D opposite stick), or focused knob. ----
     // Frozen by the scratch gate and Library.
     if (vol_swap_gate) {
         const int cc = dual_swap_cc();
@@ -1217,15 +1234,18 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
         const int left_ch = deck_to_channel(left_d);
         const int right_ch = deck_to_channel(right_d);
         const double swap_mult = cfg_.dual_swap_mult;
+        const bool use_left_stick = single_swap_gate && single_bumper_swap_side_ == 2;
+        const double swap_x = static_cast<double>(use_left_stick ? in.leftx : in.rightx);
+        const double swap_y = static_cast<double>(use_left_stick ? in.lefty : in.righty);
         double delta_left = 0.0;
         double delta_right = 0.0;
-        if (std::fabs(in.rightx) >= std::fabs(in.righty)) {
-            const double d = shape_stick(in.rightx);
+        if (std::fabs(swap_x) >= std::fabs(swap_y)) {
+            const double d = shape_stick(swap_x);
             delta_right = d * step * swap_mult;
             delta_left = -delta_right;
         } else {
-            const double d = shape_stick(-in.righty);
-            delta_left = (active_deck_ == left_d ? d : -d) * step * swap_mult;
+            const double d = shape_stick(-swap_y);
+            delta_left = (active_deck_ == right_d ? -d : d) * step * swap_mult;
             delta_right = -delta_left;
         }
         if (delta_left != 0.0 || delta_right != 0.0) {
