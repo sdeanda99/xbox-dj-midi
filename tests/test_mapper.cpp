@@ -2805,6 +2805,180 @@ static void test_v40_1p_4deck() {
             run_col(m, GamepadInput{}, 1);
         }
 
+        // 5c-diag. Diagonal LB + RB + Left Stick (completes ALL 6/6 pairs!):
+        //          D3 or D2 focus -> D3(ch3) <-> D2(ch1)
+        //          D1 or D4 focus -> D1(ch0) <-> D4(ch4)
+        {
+            struct DiagCase {
+                NodeId node;
+                int left_d;
+                int right_d;
+                xboxdj::DualSwapTarget target;
+                int cc;
+                const char* tag;
+            };
+            const DiagCase diag_cases[] = {
+                {xboxdj::D3_EQ_LOW,  3, 2, xboxdj::DualSwapTarget::EqLow,  4, "D3_EQ_LOW->D3<->D2"},
+                {xboxdj::D2_EQ_LOW,  3, 2, xboxdj::DualSwapTarget::EqLow,  4, "D2_EQ_LOW->D3<->D2"},
+                {xboxdj::D1_EQ_HIGH, 1, 4, xboxdj::DualSwapTarget::EqHigh, 2, "D1_EQ_HIGH->D1<->D4"},
+                {xboxdj::D4_EQ_HIGH, 1, 4, xboxdj::DualSwapTarget::EqHigh, 2, "D4_EQ_HIGH->D1<->D4"},
+            };
+            for (const auto& dc : diag_cases) {
+                Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+                check(walk_4d(m, dc.node), std::string("v40 diag walk to ") + dc.tag);
+                const int pre_deck = m.active_deck();
+                const int lch = xboxdj::deck_to_channel(dc.left_d);
+                const int rch = xboxdj::deck_to_channel(dc.right_d);
+                const int other_lch = dc.left_d == 3 ? 0 : 1;
+                const int other_rch = dc.right_d == 2 ? 4 : 3;
+
+                GamepadInput g;
+                g.lb = true;
+                g.rb = true;
+                g.leftx = 1.0f; // left_d -> 0, right_d -> 127
+                auto ev_r = run_col(m, g, 4);
+                check(m.dual_swap_active() && m.dual_swap_target() == dc.target &&
+                          m.dual_swap_cc() == dc.cc &&
+                          m.dual_swap_left_deck() == dc.left_d &&
+                          m.dual_swap_right_deck() == dc.right_d &&
+                          m.focused() == dc.node && m.scratch_deck() == 0 &&
+                          m.knob_value(lch, dc.cc) == 0 && m.knob_value(rch, dc.cc) == 127 &&
+                          !cc_values(ev_r, lch, dc.cc).empty() &&
+                          !cc_values(ev_r, rch, dc.cc).empty() &&
+                          cc_values(ev_r, other_lch, dc.cc).empty() &&
+                          cc_values(ev_r, other_rch, dc.cc).empty(),
+                      std::string("v40 diag LB+RB+LStick right ") + dc.tag +
+                          " (other pair untouched, cursor frozen)");
+
+                // Reverse horizontally: left_d -> 127, right_d -> 0.
+                g.leftx = -1.0f;
+                auto ev_l = run_col(m, g, 4);
+                check(m.focused() == dc.node &&
+                          m.knob_value(lch, dc.cc) == 127 && m.knob_value(rch, dc.cc) == 0 &&
+                          !cc_values(ev_l, lch, dc.cc).empty() &&
+                          !cc_values(ev_l, rch, dc.cc).empty(),
+                      std::string("v40 diag LB+RB+LStick left reverses full 0..127 on ") + dc.tag);
+
+                // Vertical polarity on D3_EQ_LOW / D2_EQ_LOW (and D1_EQ_HIGH / D4_EQ_HIGH):
+                // stick up (-lefty) raises active_deck_ to 127 and lowers partner to 0.
+                // Start from (left_d=127, right_d=0).
+                g.leftx = 0.0f;
+                const bool active_is_right = (pre_deck == dc.right_d);
+                const float first_y = active_is_right ? -1.0f : 1.0f;
+                const float second_y = -first_y;
+                g.lefty = first_y;
+                auto ev_v1 = run_col(m, g, 4);
+                check(m.focused() == dc.node && m.scratch_deck() == 0 &&
+                          m.knob_value(lch, dc.cc) == 0 && m.knob_value(rch, dc.cc) == 127 &&
+                          !cc_values(ev_v1, lch, dc.cc).empty() &&
+                          !cc_values(ev_v1, rch, dc.cc).empty() &&
+                          cc_values(ev_v1, other_lch, dc.cc).empty() &&
+                          cc_values(ev_v1, other_rch, dc.cc).empty(),
+                      std::string("v40 diag LB+RB+LStick vertical ") +
+                          (first_y < 0 ? "up" : "down") + " drives " + dc.tag);
+                g.lefty = second_y;
+                auto ev_v2 = run_col(m, g, 4);
+                check(m.focused() == dc.node && m.scratch_deck() == 0 &&
+                          m.knob_value(lch, dc.cc) == 127 && m.knob_value(rch, dc.cc) == 0 &&
+                          !cc_values(ev_v2, lch, dc.cc).empty() &&
+                          !cc_values(ev_v2, rch, dc.cc).empty(),
+                      std::string("v40 diag LB+RB+LStick vertical ") +
+                          (second_y < 0 ? "up" : "down") + " reverses " + dc.tag);
+
+                // Releasing Left Stick while holding LB+RB keeps diagonal pair latched.
+                g.lefty = 0.0f;
+                run_col(m, g, 1);
+                check(m.dual_swap_active() && m.dual_swap_left_deck() == dc.left_d &&
+                          m.dual_swap_right_deck() == dc.right_d,
+                      std::string("v40 diag LB+RB LStick neutral keeps pair latched on ") + dc.tag);
+
+                run_col(m, GamepadInput{}, 1);
+                check(!m.dual_swap_active() && m.focused() == dc.node &&
+                          m.active_deck() == pre_deck,
+                      std::string("v40 diag LB+RB release clears swap without flip on ") + dc.tag);
+            }
+
+            // Fallback from D3_FILTER -> swaps D3(ch3) <-> D2(ch1) Vol (CC 7), Filter CC 5 untouched.
+            {
+                Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+                check(walk_4d(m, xboxdj::D3_FILTER), "v40 diag walk to D3_FILTER");
+                GamepadInput g;
+                g.lb = true;
+                g.rb = true;
+                g.leftx = 1.0f;
+                auto ev = run_col(m, g, 4);
+                check(m.dual_swap_active() && m.dual_swap_target() == xboxdj::DualSwapTarget::Vol &&
+                          m.dual_swap_cc() == 7 && m.dual_swap_left_deck() == 3 &&
+                          m.dual_swap_right_deck() == 2 && m.focused() == xboxdj::D3_FILTER &&
+                          m.knob_value(3, 7) == 0 && m.knob_value(1, 7) == 127 &&
+                          !cc_values(ev, 3, 7).empty() && !cc_values(ev, 1, 7).empty() &&
+                          cc_values(ev, 3, 5).empty() && cc_values(ev, 1, 5).empty() &&
+                          cc_values(ev, 0, 7).empty() && cc_values(ev, 4, 7).empty(),
+                      "v40 diag LB+RB+LStick on D3_FILTER swaps D3<->D2 Vol (CC5 untouched)");
+                run_col(m, GamepadInput{}, 1);
+            }
+
+            // Seamless switch between RStick (D3<->D4) and LStick (D3<->D2) while holding LB+RB on D3_EQ_MID.
+            {
+                Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+                check(walk_4d(m, xboxdj::D3_EQ_MID), "v40 diag switch walk to D3_EQ_MID");
+                GamepadInput g;
+                g.lb = true;
+                g.rb = true;
+                g.rightx = 1.0f; // Parallel: D3(ch3) -> 0, D4(ch4) -> 127
+                auto ev_p = run_col(m, g, 4);
+                check(m.dual_swap_left_deck() == 3 && m.dual_swap_right_deck() == 4 &&
+                          m.dual_swap_cc() == 3 && m.knob_value(3, 3) == 0 &&
+                          m.knob_value(4, 3) == 127 && cc_values(ev_p, 1, 3).empty(),
+                      "v40 diag seamless phase 1: RStick swaps D3<->D4 MidEq");
+
+                // Switch to LStick without releasing LB+RB -> Diagonal: D3(ch3) <-> D2(ch1).
+                g.rightx = 0.0f;
+                g.leftx = -1.0f; // D3 -> 127, D2 -> 0
+                auto ev_d = run_col(m, g, 4);
+                check(m.dual_swap_left_deck() == 3 && m.dual_swap_right_deck() == 2 &&
+                          m.dual_swap_cc() == 3 && m.focused() == xboxdj::D3_EQ_MID &&
+                          m.knob_value(3, 3) == 127 && m.knob_value(1, 3) == 0 &&
+                          !cc_values(ev_d, 3, 3).empty() && !cc_values(ev_d, 1, 3).empty() &&
+                          cc_values(ev_d, 4, 3).empty(),
+                      "v40 diag seamless phase 2: LStick switches to D3<->D2 MidEq");
+
+                // Center LStick -> stays latched on D3<->D2.
+                g.leftx = 0.0f;
+                run_col(m, g, 1);
+                check(m.dual_swap_left_deck() == 3 && m.dual_swap_right_deck() == 2,
+                      "v40 diag seamless phase 3: neutral keeps D3<->D2 latched");
+
+                // Switch back to RStick without releasing LB+RB -> Parallel: D3<->D4.
+                g.rightx = 1.0f; // D3 -> 0, D4 -> 127
+                auto ev_p2 = run_col(m, g, 4);
+                check(m.dual_swap_left_deck() == 3 && m.dual_swap_right_deck() == 4 &&
+                          m.dual_swap_cc() == 3 && m.focused() == xboxdj::D3_EQ_MID &&
+                          m.knob_value(3, 3) == 0 && m.knob_value(4, 3) == 127 &&
+                          !cc_values(ev_p2, 3, 3).empty() && cc_values(ev_p2, 1, 3).empty(),
+                      "v40 diag seamless phase 4: RStick switches back to D3<->D4 MidEq");
+
+                run_col(m, GamepadInput{}, 1);
+                check(!m.dual_swap_active() && m.focused() == xboxdj::D3_EQ_MID,
+                      "v40 diag seamless release keeps focus on D3_EQ_MID");
+            }
+
+            // 2-deck mode: LB + RB + Left Stick MUST stay frozen (no swap, no nav).
+            {
+                Mapper m2(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/false);
+                GamepadInput g;
+                g.lb = true;
+                g.rb = true;
+                g.leftx = 1.0f;
+                auto ev2 = run_col(m2, g, 4);
+                check(m2.dual_swap_active() && m2.dual_swap_left_deck() == 1 &&
+                          m2.dual_swap_right_deck() == 2 && m2.focused() == xboxdj::CROSSFADER &&
+                          m2.knob_value(0, 7) == 100 && m2.knob_value(1, 7) == 100 &&
+                          ev2.empty(),
+                      "v40 2-deck LB+RB+LStick stays frozen (no swap MIDI, no nav)");
+            }
+        }
+
         // 5d. Mirror-symmetric single-bumper Scratch (LB+LStick Left, RB+RStick Right)
         //     + clean mid-scratch transition into same-side swap on BOTH sides.
         {

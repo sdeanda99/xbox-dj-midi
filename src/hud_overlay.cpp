@@ -1111,7 +1111,11 @@ void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, d
         const int rv = (s.dual_cc != 0) ? s.dual_right : s.rb_vol;
         char text[192];
         const std::string pfx = owner_tag ? (std::string(owner_tag) + " ") : std::string();
-        const char* swap_stick = (s.four_deck && ld == 2 && rd == 4) ? "LStick" : "RStick";
+        const char* swap_stick = (s.four_deck && ((ld == 2 && rd == 4) ||
+                                                  (ld == 3 && rd == 2) ||
+                                                  (ld == 1 && rd == 4)))
+                                     ? "LStick"
+                                     : "RStick";
         std::snprintf(text, sizeof(text),
                       "%s%s  D%d %d%% <-> D%d %d%%   |   %s: %s   |   R3: Deck Reset (keeps Gain & Rate)",
                       pfx.c_str(), title, ld, lv, rd, rv, swap_stick, hint);
@@ -1136,7 +1140,7 @@ void draw_cheat_sheet(cairo_t* cr, const HudState&) {
           "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Scratch: Hold LB/RB + Spin\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Shared Library  |  LT/RT: Shared Crossfader"
         : g_state.four_deck
-        ? "4-DECK  |  LB: Go/Flip Left (D1<->D3)  RB: Go/Flip Right (D2<->D4)  |  Swap: LB+RStick(D3<->D1)  RB+LStick(D2<->D4)  LB+RB+RStick(D1<->D2 / D3<->D4)\n"
+        ? "4-DECK  |  LB/RB: Go/Flip Side  |  Same: LB+RStick(D3<->D1) RB+LStick(D2<->D4)  |  Cross: LB+RB+RStick(D1<->D2/D3<->D4) +LStick(D3<->D2/D1<->D4)\n"
           "DECK    |  Loop: B  Size: Hold X+LStick  DropCut: X+B/X+A  |  Scratch: Hold LB+LStick (Left) / RB+RStick (Right)  |  Reset: LB+RB+R3  |  HC1-8: A=Hit R3=Clr\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: 4-Deck Lib (Stick/LB/RB + A Load + B Back)  |  LT/RT: Crossfader"
         : "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  DropCut: X+B(Play)/X+A(HC1)  |  Scratch: Hold LB/RB + Spin Stick (CCW Fwd / CW Rew)  |  Vol/EQ Swap: LB+RB+RStick\n"
