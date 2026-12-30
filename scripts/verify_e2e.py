@@ -21,8 +21,10 @@ import sys
 import tempfile
 import time
 
+MAC = sys.platform == "darwin"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BRIDGE = os.path.expanduser("~/.local/bin/xbox-dj-midi")
+BRIDGE = f"{ROOT}/build/xbox-dj-midi"
+DUMP = f"{ROOT}/build/xbox-dj-mididump"
 MJS = f"{ROOT}/tests/test_mixxx_mapping.mjs"
 PORT_SPEC = "Xbox DJ MIDI:Xbox DJ MIDI"
 
@@ -74,11 +76,16 @@ def step_selftest_capture():
     while time.time() < deadline:
         if proc.poll() is not None:
             break
-        acon = sh(["aconnect", "-l"]).stdout
-        m = pid_pat.search(acon)
-        if m:
-            target_port = f"{m.group(1)}:0"
-            break
+        if MAC:
+            # CoreMIDI sources carry no PID: stop any live bridge before running this.
+            if "Xbox DJ MIDI" in sh([BRIDGE, "--check-device"]).stdout:
+                target_port = PORT_SPEC
+                break
+        else:
+            m = pid_pat.search(sh(["aconnect", "-l"]).stdout)
+            if m:
+                target_port = f"{m.group(1)}:0"
+                break
         time.sleep(0.1)
     port_up = target_port is not None
     record("ALSA port 'Xbox DJ MIDI' appears", port_up, target_port or "")
@@ -89,7 +96,7 @@ def step_selftest_capture():
         return []
 
     # Attach the capture (self-test waits up to 5 s for a subscriber).
-    cap = subprocess.Popen(["aseqdump", "-p", target_port],
+    cap = subprocess.Popen([DUMP] if MAC else ["aseqdump", "-p", target_port],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     time.sleep(0.7)
 

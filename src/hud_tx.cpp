@@ -4,6 +4,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 #include <cstdio>
 #include <cstring>
@@ -11,8 +12,9 @@
 namespace xboxdj {
 
 HudTx::HudTx() {
-    fd_ = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (fd_ < 0) return; // broadcaster is optional; MIDI path never depends on it
+    ::fcntl(fd_, F_SETFL, O_NONBLOCK);
 }
 
 HudTx::~HudTx() {
@@ -53,7 +55,7 @@ void HudTx::tick(const Mapper& mapper, bool gamepad_ok, const char* flash,
     const bool event_active = now_ms < event_until_ms_;
 
     // Dynamic neighbor labels; CROSSFADER up resolves through Mapper::up_of.
-    auto label_of = [&mapper](NodeId n) -> const char* {
+    auto label_of = [](NodeId n) -> const char* {
         return n == kNodeNone ? "" : kNodes[n].label;
     };
     const char* up = label_of(mapper.up_of(f.id));

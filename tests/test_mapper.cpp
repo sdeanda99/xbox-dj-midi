@@ -2229,7 +2229,8 @@ static void test_dual_eq_swap() {
 
     // Config loader reads dual_swap_mult and rejects invalid values.
     {
-        const std::string path = "/tmp/opencode/test_dual_swap_cfg.json";
+        const std::string path =
+            (std::filesystem::temp_directory_path() / "test_dual_swap_cfg.json").string();
         {
             std::ofstream f(path);
             f << "{\"dual_swap_mult\": 8.5}\n";
