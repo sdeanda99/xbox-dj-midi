@@ -424,6 +424,7 @@ void Mapper::set_four_deck(bool enabled) {
         left_deck_ = 1;
         right_deck_ = 2;
         single_bumper_swap_side_ = 0;
+        cross_diag_active_ = false;
         dual_swap_left_deck_ = 0;
         dual_swap_right_deck_ = 0;
         dual_swap_target_ = DualSwapTarget::None;
@@ -457,6 +458,7 @@ std::vector<MidiEvent> Mapper::release_all_holds() {
     dual_swap_target_ = DualSwapTarget::None;
     dual_swap_left_deck_ = 0;
     dual_swap_right_deck_ = 0;
+    cross_diag_active_ = false;
     single_bumper_swap_side_ = 0;
     library_stage_ = LibraryStage::Off;
     b_swallowed_ = false;
@@ -519,6 +521,7 @@ void Mapper::reset() {
     dual_swap_target_ = DualSwapTarget::None;
     dual_swap_left_deck_ = 0;
     dual_swap_right_deck_ = 0;
+    cross_diag_active_ = false;
     single_bumper_swap_side_ = 0;
     library_stage_ = LibraryStage::Off;
     b_swallowed_ = false;
@@ -1095,6 +1098,19 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
 
     // ---- Dual-swap gating (cross-side LB+RB, or 1P 4-Deck single-bumper opposite stick) ----
     const bool cross_swap_gate = in.lb && in.rb && !library_mode();
+    if (cross_swap_gate && is_1p_4deck()) {
+        const double r_mag = std::max(std::fabs(static_cast<double>(in.rightx)),
+                                      std::fabs(static_cast<double>(in.righty)));
+        const double l_mag = std::max(std::fabs(static_cast<double>(in.leftx)),
+                                      std::fabs(static_cast<double>(in.lefty)));
+        if (l_mag >= cfg_.deadzone && l_mag > r_mag) {
+            cross_diag_active_ = true;
+        } else if (r_mag >= cfg_.deadzone) {
+            cross_diag_active_ = false;
+        }
+    } else {
+        cross_diag_active_ = false;
+    }
     bool single_swap_gate = false;
     if (is_1p_4deck() && !cross_swap_gate && !library_mode() && !x_held_ && ovr != 0) {
         const int cur_side = (in.lb && !in.rb) ? 1 : 2;
@@ -1121,12 +1137,22 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
     if (cross_swap_gate) {
         if (is_1p_4deck()) {
             const int focus_d = kNodes[focused_].deck != 0 ? kNodes[focused_].deck : active_deck_;
-            if (focus_d == 3 || focus_d == 4) {
-                dual_swap_left_deck_ = 3;
-                dual_swap_right_deck_ = 4;
+            if (cross_diag_active_) {
+                if (focus_d == 3 || focus_d == 2) {
+                    dual_swap_left_deck_ = 3;
+                    dual_swap_right_deck_ = 2;
+                } else {
+                    dual_swap_left_deck_ = 1;
+                    dual_swap_right_deck_ = 4;
+                }
             } else {
-                dual_swap_left_deck_ = 1;
-                dual_swap_right_deck_ = 2;
+                if (focus_d == 3 || focus_d == 4) {
+                    dual_swap_left_deck_ = 3;
+                    dual_swap_right_deck_ = 4;
+                } else {
+                    dual_swap_left_deck_ = 1;
+                    dual_swap_right_deck_ = 2;
+                }
             }
         } else {
             dual_swap_left_deck_ = lb_deck();
@@ -1234,7 +1260,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
         const int left_ch = deck_to_channel(left_d);
         const int right_ch = deck_to_channel(right_d);
         const double swap_mult = cfg_.dual_swap_mult;
-        const bool use_left_stick = single_swap_gate && single_bumper_swap_side_ == 2;
+        const bool use_left_stick =
+            (single_swap_gate && single_bumper_swap_side_ == 2) ||
+            (cross_swap_gate && is_1p_4deck() && cross_diag_active_);
         const double swap_x = static_cast<double>(use_left_stick ? in.leftx : in.rightx);
         const double swap_y = static_cast<double>(use_left_stick ? in.lefty : in.righty);
         double delta_left = 0.0;

@@ -16,6 +16,7 @@
 //   Right Stick triggers same-side D3<->D1 / D2<->D4 dual swap in 1P 4D);
 // LB+RB+RightStick = rapid opposite-direction dual swap (default 12x,
 //   full 0..127 range; Hi/Mid/Lo EQ when focused on EQ, Volume elsewhere);
+//   in 1P 4D, LB+RB+LeftStick = diagonal cross-side swap (D3<->D2 / D1<->D4);
 // LB+RB+R3 = ultimate active-deck reset (Gain & Rate preserved, Sync off);
 // A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.
@@ -310,6 +311,8 @@ bool lb_used_ = false, rb_used_ = false;
 DualSwapTarget dual_swap_target_ = DualSwapTarget::None;
 int dual_swap_left_deck_ = 0;
 int dual_swap_right_deck_ = 0;
+// 1P 4-Deck LB+RB diagonal swap latch (Left Stick: D3<->D2 / D1<->D4).
+bool cross_diag_active_ = false;
 // 1P 4-Deck single-bumper same-side swap latch: 0 none, 1 LB (D3<->D1), 2 RB (D2<->D4).
 int single_bumper_swap_side_ = 0;
 

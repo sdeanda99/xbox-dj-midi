@@ -163,14 +163,21 @@ ch 3 = Master/Library, ch 4 = D3, ch 5 = D4).
 - **Smart `LB` / `RB` switching**: A pure tap on **LB** jumps to the Left stack
   (or flips `D1↔D3` when already on it); **RB** jumps to the Right stack (or
   flips `D2↔D4`).
-- **Mirror-symmetric Dual Volume / EQ swaps**:
+- **Mirror-symmetric Dual Volume / EQ swaps (all 6/6 pairs)**:
   - `LB + Right Stick` swaps the Left stack (`D3↔D1`).
   - `RB + Left Stick` swaps the Right stack (`D2↔D4`).
-  - `LB + RB + Right Stick` swaps the outer pair (`D3↔D4`) when focused on `D3`
-    or `D4`, and the inner pair (`D1↔D2`) when focused on `D1` or `D2`.
+  - `LB + RB + Right Stick` performs the **Parallel Cross-Side Swap**: swaps the
+    outer pair (`D3↔D4`) when focused on `D3` or `D4`, and the inner pair
+    (`D1↔D2`) when focused on `D1` or `D2`.
+  - `LB + RB + Left Stick` performs the **Diagonal Cross-Side Swap**: swaps
+    `D3↔D2` (outer left ↔ inner right) when focused on `D3` or `D2`, and
+    `D1↔D4` (inner left ↔ outer right) when focused on `D1` or `D4`. Left Stick
+    navigation and X-loop sizing stay frozen while `LB + RB` are held, and you
+    can switch seamlessly between `RStick` and `LStick` without releasing the
+    bumpers.
   - Focused on Hi/Mid/Lo EQ swaps that EQ band; elsewhere swaps Volume. The
-    HUD highlights both decks being swapped and suppresses the single-bumper
-    override banner while a dual swap is active.
+    HUD highlights both decks being swapped (showing `LStick` or `RStick`) and
+    suppresses the single-bumper override banner while a dual swap is active.
 - **Mirror-symmetric per-hand vinyl scratch**: In 1P 4-deck mode, each bumper
   scratches with its matching hand's stick while reserving the opposite stick
   for same-side dual swap:

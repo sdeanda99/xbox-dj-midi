@@ -1483,6 +1483,34 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
             "d3=" + std::to_string(m4.knob_value(3, 4)) +
                 " d4=" + std::to_string(m4.knob_value(4, 4)));
 
+        // 4a-diag. LB + RB + Left Stick diagonal D3<->D2 LoEq swap (ch3 CC4 + ch1 CC4).
+        // Switch focus to D3_EQ_LOW via LB tap (keeps right_deck_=4), then drive Left Stick left
+        // (D3 is already 0 from step 4, so left reverses D3->127 and D2->0).
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        run4(g, 1);
+        idle4(1);
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        g.leftx = -1.0f;
+        run4(g, 3);
+        const bool diag_ok = m4.dual_swap_left_deck() == 3 && m4.dual_swap_right_deck() == 2 &&
+                             m4.dual_swap_cc() == 4 && m4.focused() == xboxdj::D3_EQ_LOW;
+        idle4(1);
+        auto w4d = win4(mark);
+        add("P14 v4.0 LB+RB+LStick D3<->D2 LoEq swap", "ch3+ch1 CC4, ch0/ch4 untouched",
+            diag_ok && has_cc(w4d, 3, 4) && has_cc(w4d, 1, 4) &&
+                !has_cc(w4d, 0, 4) && !has_cc(w4d, 4, 4),
+            "d3=" + std::to_string(m4.knob_value(3, 4)) +
+                " d2=" + std::to_string(m4.knob_value(1, 4)));
+        // Restore focus to D4_EQ_LOW for subsequent checks.
+        g = xboxdj::GamepadInput{};
+        g.rb = true;
+        run4(g, 1);
+        idle4(1);
+
         // 4b. RB + Right Stick scratch on right_deck_ = 4 (ch4 note 56 + CC11).
         mark = p14.size();
         g = xboxdj::GamepadInput{};

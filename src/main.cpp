@@ -516,7 +516,7 @@ void draw_dashboard_4deck(const xboxdj::Mapper& mapper, const EventLog& log, boo
     std::printf("\033[90m  LB: Go/Flip Left (D1<->D3)   RB: Go/Flip Right (D2<->D4)"
                 "   LT/RT=Xfade   q=quit\033[0m\n");
     std::printf("\033[90m  Swap: LB+RStick(D3<->D1)  RB+LStick(D2<->D4)"
-                "  LB+RB+RStick(D1<->D2/D3<->D4)\033[0m\n");
+                "  LB+RB+RStick(D1<->D2/D3<->D4) +LStick(D3<->D2/D1<->D4)\033[0m\n");
     std::printf("\033[90m  Loop: B   Size: X+LStick   DropCut: X+B/X+A"
                 "   Scratch: LB+LStick / RB+RStick   Reset: LB+RB+R3\033[0m\n");
     std::printf("\033[90m  JUMPS: M1 Vol  M2 Play  L3 HC1  Back Filter"
