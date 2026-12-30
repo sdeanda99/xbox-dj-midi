@@ -74,6 +74,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 
@@ -82,6 +83,7 @@ namespace {
 constexpr int kHudPort = 45821;
 constexpr int kPollMs = 120;                        // Hyprland IPC / layout poll
 constexpr unsigned long long kUdpTimeoutMs = 2000;  // auto-hide after silence
+constexpr unsigned long long kSplitterProbeMs = 1500; // auto-lock WaveformSplitter grip
 constexpr double kBorderPx = 2.75;                  // crisp highlight border
 
 struct Rgb {
@@ -143,6 +145,7 @@ struct HudState {
     int rb_deck = 2;
     int dual_l_deck = 1;
     int dual_r_deck = 2;
+    bool has_four_deck = false;
     bool four_deck = false;
     int left_deck = 1;
     int right_deck = 2;
@@ -213,6 +216,7 @@ void parse_player_fields(const char* json, HudState& st, int dflt_lb, int dflt_r
     st.scratch = json_int(json, "scratch", 0);
     st.ovr_deck = json_int(json, "ovr_deck", 0);
     st.vol_swap = json_bool(json, "vol_swap");
+    st.has_four_deck = (json_val(json, "four_deck") != nullptr);
     st.four_deck = json_bool(json, "four_deck");
     st.left_deck = json_int(json, "left_deck", 1);
     st.right_deck = json_int(json, "right_deck", 2);
@@ -260,6 +264,7 @@ struct CtrlBox {
 std::unordered_map<std::string, CtrlBox> g_layout;
 std::unordered_map<std::string, CtrlBox> g_layout_4deck;
 double g_menubar_dy = 0;   // Qt menu-bar inset; 0 while Mixxx hides the bar
+double g_splitter_dy = 0;  // auto-locked WaveformSplitter offset relative to baseline
 double g_window_ref_h = 846.0;
 double g_window_ay = 0.0;
 bool g_hide_menubar = false;
@@ -345,8 +350,14 @@ bool load_layout_into(const std::string& path,
     return true;
 }
 
+bool using_4deck_layout() {
+    if (!g_two_player && g_state.has_four_deck)
+        return g_state.four_deck && !g_layout_4deck.empty();
+    return (g_show_4decks || g_state.four_deck) && !g_layout_4deck.empty();
+}
+
 const CtrlBox* find_box(const std::string& id) {
-    const bool use_4 = (g_show_4decks || g_state.four_deck) && !g_layout_4deck.empty();
+    const bool use_4 = using_4deck_layout();
     if (use_4) {
         auto it = g_layout_4deck.find(id);
         if (it != g_layout_4deck.end()) return &it->second;
@@ -475,6 +486,7 @@ struct HyprState {
     int mixxx_ws = -1;
     int active_ws = -1;
     double win_x = 0, win_y = 0, win_w = 0, win_h = 0; // logical, monitor-relative
+    double mon_x = 0, mon_y = 0;                       // monitor origin in global logical px
     double scale = 1.0;
     int mon_w_log = 0, mon_h_log = 0; // monitor size in logical px (tag clamping)
 };
@@ -672,6 +684,8 @@ void poll_hyprland() {
     g_object_unref(parser);
 
     g_hypr.scale = have_mon ? scale : 1.0;
+    g_hypr.mon_x = have_mon ? mon_x : 0.0;
+    g_hypr.mon_y = have_mon ? mon_y : 0.0;
     g_hypr.mon_w_log = have_mon ? static_cast<int>(mon_w) : 0;
     g_hypr.mon_h_log = have_mon ? static_cast<int>(mon_h) : 0;
     g_hypr.win_x = cx - mon_x; // j/clients at/size are logical px (see header)
@@ -689,6 +703,274 @@ bool visible_now() {
     if (g_hypr.mixxx_ws != g_hypr.active_ws) return false;           // (b)
     if (now_ms() - g_last_udp_ms > kUdpTimeoutMs) return false;      // (c)
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Non-blocking WaveformSplitter auto-alignment via grim (P6 PPM strip)
+// ---------------------------------------------------------------------------
+bool splitter_probe_disabled() {
+    static const bool disabled = []() {
+        const char* env = g_getenv("XBOX_DJ_HUD_NO_SPLITTER_PROBE");
+        return env != nullptr && std::strcmp(env, "1") == 0;
+    }();
+    return disabled;
+}
+
+// Parses a binary P6 PPM strip (40x320 logical px at monitor `scale`) and
+// locates Mixxx LateNight's centered 3-line gray WaveformSplitter grip (rows y,
+// y+2, y+6). Returns true and sets `grip_y_out` in window-relative logical px.
+bool detect_splitter_grip_ppm(const unsigned char* data, std::size_t len,
+                              double scale, int y_origin_win_rel,
+                              double& grip_y_out) {
+    if (data == nullptr || len < 11 || !(scale > 0.0)) return false;
+
+    std::size_t pos = 0;
+    auto read_token = [&](std::string& tok) -> bool {
+        tok.clear();
+        while (pos < len) {
+            const unsigned char c = data[pos];
+            if (c == '#') {
+                while (pos < len && data[pos] != '\n') ++pos;
+                continue;
+            }
+            if (std::isspace(c)) {
+                ++pos;
+                continue;
+            }
+            break;
+        }
+        while (pos < len && !std::isspace(data[pos]) && data[pos] != '#') {
+            tok.push_back(static_cast<char>(data[pos++]));
+            if (tok.size() > 32) return false;
+        }
+        return !tok.empty();
+    };
+
+    std::string tok;
+    if (!read_token(tok) || tok != "P6") return false;
+    auto parse_pos_int = [&](int& out) -> bool {
+        if (!read_token(tok)) return false;
+        long val = 0;
+        for (char c : tok) {
+            if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+            val = val * 10 + (c - '0');
+            if (val > 100000) return false;
+        }
+        if (val <= 0) return false;
+        out = static_cast<int>(val);
+        return true;
+    };
+
+    int width = 0, height = 0, maxval = 0;
+    if (!parse_pos_int(width) || !parse_pos_int(height) || !parse_pos_int(maxval))
+        return false;
+    if (maxval != 255) return false;
+    // P6 header ends with a single whitespace byte immediately before RGB data.
+    if (pos >= len || !std::isspace(data[pos])) return false;
+    ++pos;
+
+    const std::size_t need = static_cast<std::size_t>(width) *
+                             static_cast<std::size_t>(height) * 3u;
+    if (len - pos < need) return false;
+    const unsigned char* rgb = data + pos;
+
+    const int max_y_rel = static_cast<int>(std::floor(height / scale)) - 8;
+    if (max_y_rel < 0) return false;
+    const int max_lx = std::min(38, static_cast<int>(std::floor((width - 1) / scale)));
+
+    auto row_stats = [&](int ly, bool& neutral, double& avg) -> bool {
+        const int py = static_cast<int>(std::llround(ly * scale));
+        if (py < 0 || py >= height) return false;
+        neutral = true;
+        double sum = 0.0;
+        int count = 0;
+        const std::size_t row_off = static_cast<std::size_t>(py) *
+                                    static_cast<std::size_t>(width) * 3u;
+        for (int lx = 2; lx < max_lx; lx += 3) {
+            const int px = static_cast<int>(std::llround(lx * scale));
+            if (px < 0 || px >= width) continue;
+            const std::size_t off = row_off + static_cast<std::size_t>(px) * 3u;
+            const int r = rgb[off];
+            const int g = rgb[off + 1];
+            const int b = rgb[off + 2];
+            if (std::abs(r - g) > 8 || std::abs(g - b) > 8) neutral = false;
+            sum += (r + g + b) / 3.0;
+            ++count;
+        }
+        if (count == 0) return false;
+        avg = sum / count;
+        return true;
+    };
+
+    for (int y_rel = 0; y_rel <= max_y_rel; ++y_rel) {
+        bool n0 = false, n1 = false, n2 = false, n3 = false, n6 = false;
+        double a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0, a6 = 0.0;
+        if (!row_stats(y_rel, n0, a0) ||
+            !row_stats(y_rel + 1, n1, a1) ||
+            !row_stats(y_rel + 2, n2, a2) ||
+            !row_stats(y_rel + 3, n3, a3) ||
+            !row_stats(y_rel + 6, n6, a6)) {
+            continue;
+        }
+        if (n0 && n2 && n6 &&
+            (a0 >= 40.0 && a0 <= 145.0) &&
+            (a2 >= 40.0 && a2 <= 145.0) &&
+            (a6 >= 35.0 && a6 <= 145.0) &&
+            (a1 < a0 - 15.0) && (a3 < a2 - 15.0)) {
+            grip_y_out = static_cast<double>(y_origin_win_rel + y_rel);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool g_probe_running = false;
+bool g_probe_inited = false;
+bool g_prev_use_4 = false;
+double g_prev_win_w = 0.0;
+double g_prev_win_h = 0.0;
+unsigned long long g_last_probe_ms = 0;
+guint g_probe_delay_id = 0;
+
+struct ProbeCtx {
+    bool use_4 = false;
+    double win_w = 0.0;
+    double win_h = 0.0;
+    double scale = 1.0;
+    int y_origin_win_rel = 90;
+};
+
+void on_splitter_probe_done(GObject* source, GAsyncResult* res, gpointer user_data) {
+    std::unique_ptr<ProbeCtx> ctx(static_cast<ProbeCtx*>(user_data));
+    g_probe_running = false;
+    GSubprocess* proc = G_SUBPROCESS(source);
+    GBytes* out = nullptr;
+    GError* err = nullptr;
+    const gboolean ok = g_subprocess_communicate_finish(proc, res, &out, nullptr, &err);
+    if (!ok) {
+        if (dbg() && err != nullptr)
+            g_printerr("xbox-dj-hud: splitter grim finish: %s\n", err->message);
+        g_clear_error(&err);
+        if (out != nullptr) g_bytes_unref(out);
+        return;
+    }
+    if (out == nullptr) return;
+    if (!g_subprocess_get_successful(proc)) {
+        g_bytes_unref(out);
+        return;
+    }
+    gsize len = 0;
+    const auto* data = static_cast<const unsigned char*>(g_bytes_get_data(out, &len));
+    double grip_y = 0.0;
+    const bool found = data != nullptr &&
+                       detect_splitter_grip_ppm(data, static_cast<std::size_t>(len),
+                                                ctx->scale, ctx->y_origin_win_rel, grip_y);
+    g_bytes_unref(out);
+    if (!found) {
+        if (dbg()) g_print("xbox-dj-hud: splitter grip not found (use4=%d)\n", ctx->use_4 ? 1 : 0);
+        return;
+    }
+    // Discard stale probe if mode or window size changed while grim ran.
+    if (ctx->use_4 != using_4deck_layout() ||
+        std::fabs(ctx->win_w - g_hypr.win_w) > 0.5 ||
+        std::fabs(ctx->win_h - g_hypr.win_h) > 0.5) {
+        return;
+    }
+    const double base_y_adj = g_window_ay * (ctx->win_h - g_window_ref_h) +
+                              (g_hide_menubar ? 0.0 : g_menubar_dy);
+    const double expected_grip_y = (ctx->use_4 ? 196.0 : 140.0) + base_y_adj;
+    const double next_dy = std::clamp(grip_y - expected_grip_y, -120.0, 180.0);
+    if (std::fabs(next_dy - g_splitter_dy) >= 0.5) {
+        g_splitter_dy = next_dy;
+        if (dbg())
+            g_print("xbox-dj-hud: splitter lock use4=%d grip_y=%.1f expected=%.1f dy=%.1f\n",
+                    ctx->use_4 ? 1 : 0, grip_y, expected_grip_y, next_dy);
+        if (g_area != nullptr) gtk_widget_queue_draw(g_area);
+    }
+}
+
+void trigger_splitter_probe() {
+    if (splitter_probe_disabled() || g_probe_running || !visible_now()) return;
+    if (g_hypr.win_w < 40.0 || g_hypr.win_h < 200.0 || !(g_hypr.scale > 0.0)) return;
+
+    const long raw_gx = std::lround(g_hypr.mon_x + g_hypr.win_x + g_hypr.win_w * 0.5 - 20.0);
+    const long raw_gy = std::lround(g_hypr.mon_y + g_hypr.win_y + 90.0);
+    const long gx = std::max(0L, raw_gx);
+    const long gy = std::max(0L, raw_gy);
+    const int y_origin_win_rel = static_cast<int>(90L + (gy - raw_gy));
+
+    char geom[64];
+    std::snprintf(geom, sizeof(geom), "%ld,%ld 40x320", gx, gy);
+
+    GError* err = nullptr;
+    GSubprocess* proc = g_subprocess_new(
+        static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE),
+        &err, "grim", "-g", geom, "-t", "ppm", "-", nullptr);
+    if (proc == nullptr) {
+        if (dbg() && err != nullptr)
+            g_printerr("xbox-dj-hud: splitter grim spawn: %s\n", err->message);
+        g_clear_error(&err);
+        return;
+    }
+    g_probe_running = true;
+    g_last_probe_ms = now_ms();
+    auto* ctx = new ProbeCtx{using_4deck_layout(), g_hypr.win_w, g_hypr.win_h,
+                             g_hypr.scale, y_origin_win_rel};
+    g_subprocess_communicate_async(proc, nullptr, nullptr, on_splitter_probe_done, ctx);
+    g_object_unref(proc);
+}
+
+gboolean on_delayed_splitter_probe(gpointer) {
+    g_probe_delay_id = 0;
+    if (visible_now()) trigger_splitter_probe();
+    return G_SOURCE_REMOVE;
+}
+
+void schedule_delayed_splitter_probe() {
+    if (g_probe_delay_id != 0) {
+        g_source_remove(g_probe_delay_id);
+        g_probe_delay_id = 0;
+    }
+    g_probe_delay_id = g_timeout_add(220, on_delayed_splitter_probe, nullptr);
+}
+
+void cancel_delayed_splitter_probe() {
+    if (g_probe_delay_id != 0) {
+        g_source_remove(g_probe_delay_id);
+        g_probe_delay_id = 0;
+    }
+}
+
+void sync_splitter_probe(bool vis) {
+    if (!vis) {
+        cancel_delayed_splitter_probe();
+        return;
+    }
+    const bool use_4 = using_4deck_layout();
+    const bool just_shown = !g_probe_inited || !g_was_visible;
+    const bool mode_changed = g_probe_inited && (use_4 != g_prev_use_4);
+    const bool size_changed = g_probe_inited &&
+                              (std::fabs(g_hypr.win_w - g_prev_win_w) > 0.5 ||
+                               std::fabs(g_hypr.win_h - g_prev_win_h) > 0.5);
+    g_probe_inited = true;
+    g_prev_use_4 = use_4;
+    g_prev_win_w = g_hypr.win_w;
+    g_prev_win_h = g_hypr.win_h;
+
+    if (mode_changed) {
+        g_splitter_dy = 0.0;
+        trigger_splitter_probe();
+        schedule_delayed_splitter_probe();
+        return;
+    }
+    if (just_shown || size_changed) {
+        trigger_splitter_probe();
+        if (size_changed) schedule_delayed_splitter_probe();
+        return;
+    }
+    if (!g_probe_running && now_ms() - g_last_probe_ms >= kSplitterProbeMs) {
+        trigger_splitter_probe();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -837,7 +1119,7 @@ void box_pos(const CtrlBox& b, double& x, double& y) {
     const double eff_w = std::max(g_hypr.win_w, 1280.0);
     x = g_hypr.win_x + b.ax * eff_w + b.dx;
     y = g_hypr.win_y + b.dy + g_window_ay * (g_hypr.win_h - g_window_ref_h) +
-        (g_hide_menubar ? 0.0 : g_menubar_dy) + hud_y_offset();
+        (g_hide_menubar ? 0.0 : g_menubar_dy) + g_splitter_dy + hud_y_offset();
 }
 
 // Center `text` in the box (x, y, w, h). Pango alignment owns the horizontal
@@ -1026,9 +1308,9 @@ void draw_player_focus(cairo_t* cr, const HudState& s, Rgb base_col, const char*
 // Library border over the sidebar or tracks pane, the deck-picker card,
 // scratch jog rings, and the bumper-override / vol-swap pills.
 void draw_mode_overlays(cairo_t* cr, const HudState& s, const char* owner_tag, double banner_y_off) {
-    const bool is_4deck = g_show_4decks || g_state.four_deck;
+    const bool is_4deck = using_4deck_layout();
     const double y_adj = g_window_ay * (g_hypr.win_h - g_window_ref_h) +
-                         (g_hide_menubar ? 0.0 : g_menubar_dy) + hud_y_offset();
+                         (g_hide_menubar ? 0.0 : g_menubar_dy) + g_splitter_dy + hud_y_offset();
     if (s.lib_stage == 1 || s.lib_stage == 2 || s.lib_stage == 3) {
         const double side_w = std::min(268.0, g_hypr.win_w * 0.22);
         const double y = g_hypr.win_y + (is_4deck ? 683.0 : 412.0) + y_adj;
@@ -1269,6 +1551,7 @@ gboolean on_tick(gpointer) {
     check_mixxx_cfg();
     poll_hyprland();
     const bool vis = visible_now();
+    sync_splitter_probe(vis);
     if (vis != g_was_visible) {
         g_was_visible = vis;
         if (dbg() && g_area != nullptr)
@@ -1291,6 +1574,8 @@ gboolean on_udp(GIOChannel* src, GIOCondition, gpointer) {
         buf[n] = '\0';
         parse_state(buf);
         g_last_udp_ms = now_ms();
+        if (visible_now() && g_probe_inited && using_4deck_layout() != g_prev_use_4)
+            sync_splitter_probe(true);
         if (dbg()) g_print("hud: +%llu udp id='%s'\n", g_last_udp_ms, g_state.id.c_str());
         if (g_area != nullptr) gtk_widget_queue_draw(g_area);
     }
@@ -1338,6 +1623,7 @@ int main(int argc, char** argv) {
     g_timeout_add(kPollMs, on_tick, nullptr);
 
     const int rc = g_application_run(G_APPLICATION(app), argc, argv);
+    cancel_delayed_splitter_probe();
     g_object_unref(app);
     g_io_channel_shutdown(udp_chan, TRUE, nullptr); // closes fd
     g_io_channel_unref(udp_chan);
