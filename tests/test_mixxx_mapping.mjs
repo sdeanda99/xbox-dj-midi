@@ -55,7 +55,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("230 <control> entries", controls.length === 230, `found ${controls.length}`);
+check("231 <control> entries", controls.length === 231, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -67,7 +67,7 @@ check("every entry has group/numeric status+midino/script-binding",
 // same-side dropCut 0x44/0x45, arbitrary-pair 4D dropCut 0x46/0x47/0x48)
 // + 8 hotcue-clear notes + 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch)
 // + 9 CCs (incl. v4.1 soloCutToHotcue 0x0C) = 54.
-// Library: 9. Master: 5. 54*4 + 9 + 5 = 230.
+// Library: 9. Master: 6 (incl. v4.4 autoSyncAll 0x35). 54*4 + 9 + 6 = 231.
 const deckRows = (g, sOn, sOff, sCc) => [
     ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37",
         "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48"].map((m) => [g, sOn, m]),
@@ -85,12 +85,13 @@ const EXPECTED = [
     ["[Library]", "0x92", "0x30"], ["[Library]", "0x92", "0x31"],
     ["[Library]", "0x92", "0x32"], ["[Library]", "0x92", "0x33"],
     ["[Library]", "0x92", "0x34"],
+    ["[Master]", "0x92", "0x35"],
     ["[Master]", "0xB2", "0x01"], ["[Master]", "0xB2", "0x02"], ["[Master]", "0xB2", "0x04"],
     ["[Master]", "0xB2", "0x05"], ["[Master]", "0xB2", "0x08"],
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v4.1 4-deck spec exactly (230 rows)",
+check("routing table matches v4.4 4-deck spec exactly (231 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -131,11 +132,13 @@ const connections = [];
 const engineState = { loop_enabled: 0, hotcue_1_enabled: 0 };
 const rateState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
 const playState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
+const trackLoadedState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
 const engine = {
     getValue: (group, key) => {
         calls.push({ fn: "getValue", args: [group, key] });
         if (key === "rate") return rateState[group] ?? 0;
         if (key === "play") return playState[group] ?? 0;
+        if (key === "track_loaded") return trackLoadedState[group] ?? 0;
         return engineState[key] ?? 0;
     },
     setValue: (group, key, value) => {
@@ -169,7 +172,7 @@ const sandbox = { engine, script, midi };
 vm.createContext(sandbox);
 vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 
-const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCutHotcue1",
+const HANDLERS = ["playPause", "cue", "sync", "syncOff", "autoSyncAll", "dropCutPlay", "dropCutHotcue1",
     "dropCutSameSidePlay", "dropCutSameSideHotcue1",
     "dropCutStopOut", "dropCutStartIn", "dropCutStartInHC1",
     "soloCutToHotcue",
@@ -183,7 +186,7 @@ const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCut
     "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext",
     "libraryFocusTracks", "libraryFocusSidebar", "libraryEnter",
     "libraryMoveLeft", "libraryMoveRight"];
-check("var XboxDJ defined with all 58 handlers",
+check("var XboxDJ defined with all 59 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -523,6 +526,57 @@ for (const [name, ok] of FEATURES)
     }
     delete engineState.hotcue_3_enabled;
     delete engineState.hotcue_6_enabled;
+}
+
+// ------------------------------------------- v4.4 autoSyncAll (0x92 0x35) --
+{
+    // Case 1: [Channel1] playing+loaded, [Channel2] & [Channel3] loaded paused, [Channel4] empty.
+    // Assert [Channel1] sync_enabled=1 BEFORE [Channel2]/[Channel3],
+    // [Channel1] sync_leader=1, [Channel2] & [Channel3] sync_enabled=1, [Channel4] untouched.
+    calls.length = 0;
+    playState["[Channel1]"] = 1; trackLoadedState["[Channel1]"] = 1;
+    playState["[Channel2]"] = 0; trackLoadedState["[Channel2]"] = 1;
+    playState["[Channel3]"] = 0; trackLoadedState["[Channel3]"] = 1;
+    playState["[Channel4]"] = 0; trackLoadedState["[Channel4]"] = 0;
+    dispatch({ status: 0x92, data1: 0x35, data2: 127 });
+    const setCalls1 = calls.filter((c) => c.fn === "setValue");
+    const idxD1Sync = setCalls1.findIndex((c) => c.args[0] === "[Channel1]" && c.args[1] === "sync_enabled" && c.args[2] === 1);
+    const idxD1Leader = setCalls1.findIndex((c) => c.args[0] === "[Channel1]" && c.args[1] === "sync_leader" && c.args[2] === 1);
+    const idxD2Sync = setCalls1.findIndex((c) => c.args[0] === "[Channel2]" && c.args[1] === "sync_enabled" && c.args[2] === 1);
+    const idxD3Sync = setCalls1.findIndex((c) => c.args[0] === "[Channel3]" && c.args[1] === "sync_enabled" && c.args[2] === 1);
+    const d4Touched = setCalls1.some((c) => c.args[0] === "[Channel4]");
+    check("v4.4 autoSyncAll Case 1: playing leader locked before loaded decks, empty D4 untouched",
+        idxD1Sync >= 0 && idxD1Leader > idxD1Sync &&
+        idxD2Sync > idxD1Leader && idxD3Sync > idxD1Leader &&
+        !d4Touched,
+        `d1Sync=${idxD1Sync} d1Leader=${idxD1Leader} d2Sync=${idxD2Sync} d3Sync=${idxD3Sync} d4=${d4Touched}`);
+
+    // Case 2: No deck playing, [Channel1] & [Channel2] loaded: enables sync_enabled=1 on both, no sync_leader set.
+    calls.length = 0;
+    playState["[Channel1]"] = 0; trackLoadedState["[Channel1]"] = 1;
+    playState["[Channel2]"] = 0; trackLoadedState["[Channel2]"] = 1;
+    playState["[Channel3]"] = 0; trackLoadedState["[Channel3]"] = 0;
+    playState["[Channel4]"] = 0; trackLoadedState["[Channel4]"] = 0;
+    dispatch({ status: 0x92, data1: 0x35, data2: 127 });
+    const setCalls2 = calls.filter((c) => c.fn === "setValue");
+    const c2D1 = setCalls2.some((c) => c.args[0] === "[Channel1]" && c.args[1] === "sync_enabled" && c.args[2] === 1);
+    const c2D2 = setCalls2.some((c) => c.args[0] === "[Channel2]" && c.args[1] === "sync_enabled" && c.args[2] === 1);
+    const c2Leader = setCalls2.some((c) => c.args[1] === "sync_leader");
+    const c2Empty = setCalls2.some((c) => c.args[0] === "[Channel3]" || c.args[0] === "[Channel4]");
+    check("v4.4 autoSyncAll Case 2: no playing deck enables sync on loaded D1/D2, no leader",
+        c2D1 && c2D2 && !c2Leader && !c2Empty,
+        `d1=${c2D1} d2=${c2D2} leader=${c2Leader} empty=${c2Empty}`);
+
+    // Release event is ignored.
+    calls.length = 0;
+    dispatch({ status: 0x92, data1: 0x35, data2: 0 });
+    check("v4.4 autoSyncAll ignores release (vel=0)",
+        calls.filter((c) => c.fn === "setValue").length === 0);
+
+    for (let d = 1; d <= 4; ++d) {
+        playState[`[Channel${d}]`] = 0;
+        trackLoadedState[`[Channel${d}]`] = 0;
+    }
 }
 
 // ------------------------------------------- live 4-deck & play feedback ---

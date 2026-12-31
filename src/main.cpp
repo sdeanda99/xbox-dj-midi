@@ -504,7 +504,7 @@ void draw_dashboard_4deck(const xboxdj::Mapper& mapper, const EventLog& log, boo
     std::printf("\033[90m  Swap: LB+RStick(D3<->D1)  RB+LStick(D2<->D4)"
                 "  LB+RB+RStick(D1<->D2/D3<->D4) +LStick(D3<->D2/D1<->D4)\033[0m\n");
     std::printf("\033[90m  Loop: B   Size: X+LStick   DropCut: X+B/X+A   SoloCut: X+Y   EqDrop: X+M2"
-                "   Scratch: LB+LStick / RB+RStick   Reset: LB+RB+R3\033[0m\n");
+                "   SyncAll: LB+RB+Y   Scratch: LB+LStick / RB+RStick   Reset: LB+RB+R3\033[0m\n");
     std::printf("\033[90m  JUMPS: M1 Vol  M2 Play  L3 HC1  Back Filter"
                 "   Start: 4-Deck Lib (Stick/LB/RB + A Load + B Back)\033[0m\n");
     std::fflush(stdout);
@@ -602,6 +602,7 @@ void draw_dashboard(const xboxdj::Mapper& mapper, const EventLog& log, bool game
                 "    DropCut: X+B(Play)/X+A(HC1)    SoloCut: X+Y    EqDrop: X+M2"
                 "    Vol/EQ Swap: LB+RB+RStick\033[0m\n");
     std::printf("\033[90m  Loop: B    Size: Hold X+LStick"
+                "    SyncAll: LB+RB+Y"
                 "    Reset(no Gain/Rate, SyncOff): LB+RB+R3"
                 "    LT/RT=Xfade    q=quit\033[0m\n");
     std::printf("\033[90m  JUMPS: M1 Vol  M2 Play  L3 HC1  Back Filter"
@@ -659,7 +660,7 @@ void draw_dashboard_2p(const xboxdj::Mapper& p1, const xboxdj::Mapper& p2,
     }
     std::printf("\n\033[1m2P B2B CONTROLS\033[0m\n");
     std::printf("\033[90m  P1 Left: LB=D3  RB=D1   |   P2 Right: LB=D2  RB=D4   |   Unplug 2nd dongle -> auto 1P\033[0m\n");
-    std::printf("\033[90m  Vol/EQ Swap: LB+RB+RStick (same side)   DropCut: X+B/X+A   SoloCut: X+Y   EqDrop: X+M2 (same side)   Start: Shared Lib   q=quit\033[0m\n");
+    std::printf("\033[90m  Vol/EQ Swap: LB+RB+RStick (same side)   DropCut: X+B/X+A   SoloCut: X+Y   EqDrop: X+M2 (same side)   SyncAll: LB+RB+Y   Start: Shared Lib   q=quit\033[0m\n");
     std::fflush(stdout);
 }
 

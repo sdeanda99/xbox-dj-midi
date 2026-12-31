@@ -19,6 +19,7 @@
 // LB+RB+RightStick = rapid opposite-direction dual swap (default 12x,
 //   full 0..127 range; Hi/Mid/Lo EQ when focused on EQ, Volume elsewhere);
 //   in 1P 4D, LB+RB+LeftStick = diagonal cross-side swap (D3<->D2 / D1<->D4);
+// LB+RB+Y = auto-sync all loaded decks to playing leader (ch 2 note 53);
 // LB+RB+R3 = ultimate active-deck reset (Gain & Rate preserved, Sync off);
 // A-on-Cue + M2/B = cue-play latch; LT/RT always-on crossfader.
 // No SDL / ALSA dependency; unit-testable in isolation.

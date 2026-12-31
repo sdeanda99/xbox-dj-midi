@@ -4013,8 +4013,137 @@ static void test_v43_playing_mask_targeting() {
     }
 }
 
+// v4.4: LB+RB+Y auto-sync all loaded decks to playing leader (ch 2 note 53 / 0x35).
+static void test_v44_auto_sync_all() {
+    auto has_note_38 = [](const std::vector<MidiEvent>& evs) {
+        for (const auto& e : evs)
+            if ((e.type == MidiEvent::Type::NoteOn || e.type == MidiEvent::Type::NoteOff) &&
+                e.data1 == 38)
+                return true;
+        return false;
+    };
+
+    // 1. 1P 2-Deck: emits ch 2 note 53 On/Off, records "SYNC ALL", no note 38,
+    //    focus unchanged, no repeat while Y held, suppresses mirror on bumper release.
+    {
+        Mapper m;
+        check(walk_to(m, xboxdj::D1_VOL), "v44 2D walk to D1_VOL");
+        GamepadInput g;
+        g.lb = true;
+        g.rb = true;
+        run_col(m, g, 1);
+        g.y = true;
+        auto ev = run_col(m, g, 3); // frame 1 triggers; frames 2..3 must NOT repeat
+        check(count_note(ev, MidiEvent::Type::NoteOn, 2, 53) == 1 &&
+                  count_note(ev, MidiEvent::Type::NoteOff, 2, 53) == 1 &&
+                  !has_note_38(ev) &&
+                  m.last_event() == "SYNC ALL" &&
+                  m.focused() == xboxdj::D1_VOL &&
+                  m.active_deck() == 1 &&
+                  !m.y_held(),
+              "v44 2D LB+RB+Y emits single ch2 note 53 On/Off, SYNC ALL, no note 38, focus kept");
+        // Release RB then LB: chord suppresses mirror jump from D1_VOL to D2_VOL.
+        g.y = false;
+        run_col(m, g, 1);
+        g.rb = false;
+        run_col(m, g, 1);
+        g.lb = false;
+        run_col(m, g, 1);
+        check(m.focused() == xboxdj::D1_VOL && m.active_deck() == 1,
+              "v44 2D LB+RB+Y suppresses mirror jump on bumper release");
+
+        // Gated off in Library Mode.
+        g = GamepadInput{};
+        g.start = true;
+        run_col(m, g, 1);
+        run_col(m, GamepadInput{}, 1);
+        check(m.library_mode(), "v44 2D entered Library Mode");
+        g = GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        g.y = true;
+        auto ev_lib = run_col(m, g, 2);
+        check(count_note(ev_lib, MidiEvent::Type::NoteOn, 2, 53) == 0 &&
+                  !has_note_38(ev_lib) &&
+                  m.library_mode(),
+              "v44 2D LB+RB+Y gated off in Library Mode");
+    }
+
+    // 2. 1P 4-Deck on D3_EQ_LOW: emits ch 2 note 53, no deck-flip on release, focus preserved.
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        // Walk CROSSFADER -> D1_VOL -> D1_PFL -> D1_FILTER -> D1_EQ_LOW, then LB flip to D3_EQ_LOW.
+        GamepadInput up;
+        up.lefty = -1.0f;
+        for (int i = 0; i < 4; ++i) {
+            feed(m, up, 1);
+            feed(m, GamepadInput{}, 1);
+        }
+        GamepadInput lb;
+        lb.lb = true;
+        run_col(m, lb, 1);
+        run_col(m, GamepadInput{}, 1);
+        check(m.focused() == xboxdj::D3_EQ_LOW && m.active_deck() == 3,
+              "v44 4D anchored on D3_EQ_LOW");
+
+        GamepadInput g;
+        g.lb = true;
+        g.rb = true;
+        run_col(m, g, 1);
+        g.y = true;
+        auto ev = run_col(m, g, 3);
+        check(count_note(ev, MidiEvent::Type::NoteOn, 2, 53) == 1 &&
+                  count_note(ev, MidiEvent::Type::NoteOff, 2, 53) == 1 &&
+                  !has_note_38(ev) &&
+                  m.last_event() == "SYNC ALL" &&
+                  m.focused() == xboxdj::D3_EQ_LOW &&
+                  m.active_deck() == 3,
+              "v44 4D LB+RB+Y on D3_EQ_LOW emits single ch2 note 53, SYNC ALL, no note 38");
+        g.y = false;
+        run_col(m, g, 1);
+        g.lb = false;
+        run_col(m, g, 1);
+        g.rb = false;
+        run_col(m, g, 1);
+        check(m.focused() == xboxdj::D3_EQ_LOW && m.active_deck() == 3,
+              "v44 4D LB+RB+Y suppresses deck-flip on bumper release");
+    }
+
+    // 3. 2P B2B (both Left and Right sides).
+    {
+        for (auto side : {xboxdj::PlayerSide::Left, xboxdj::PlayerSide::Right}) {
+            Mapper m(xboxdj::MapperConfig{}, side);
+            const NodeId start_focus = m.focused();
+            const int start_deck = m.active_deck();
+            const std::string tag = (side == xboxdj::PlayerSide::Left) ? "P1" : "P2";
+
+            GamepadInput g;
+            g.lb = true;
+            g.rb = true;
+            run_col(m, g, 1);
+            g.y = true;
+            auto ev = run_col(m, g, 3);
+            check(count_note(ev, MidiEvent::Type::NoteOn, 2, 53) == 1 &&
+                      count_note(ev, MidiEvent::Type::NoteOff, 2, 53) == 1 &&
+                      !has_note_38(ev) &&
+                      m.last_event() == "SYNC ALL" &&
+                      m.focused() == start_focus &&
+                      m.active_deck() == start_deck,
+                  "v44 2P " + tag + " LB+RB+Y emits single ch2 note 53, SYNC ALL, focus kept");
+            g.y = false;
+            run_col(m, g, 1);
+            g.lb = false;
+            run_col(m, g, 1);
+            g.rb = false;
+            run_col(m, g, 1);
+            check(m.focused() == start_focus && m.active_deck() == start_deck,
+                  "v44 2P " + tag + " LB+RB+Y suppresses deck-flip on bumper release");
+        }
+    }
+}
+
 int main() {
-    std::printf("Spatial Console v4.3 mapper tests\n");
+    std::printf("Spatial Console v4.4 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -4039,6 +4168,7 @@ int main() {
     test_v41_solo_cut();
     test_v42_eq_blend_drop();
     test_v43_playing_mask_targeting();
+    test_v44_auto_sync_all();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

@@ -1419,14 +1419,14 @@ void draw_cheat_sheet(cairo_t* cr, const HudState&) {
 
     const char* text = g_two_player
         ? "2P B2B  |  P1 Left: LB=D3  RB=D1  |  P2 Right: LB=D2  RB=D4  |  DropCut: X+B(Play)/X+A(HC1)  SoloCut: X+Y  EqDrop: X+M2  |  Vol/EQ Swap: LB+RB+RStick\n"
-          "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Scratch: Hold LB/RB + Spin\n"
+          "DECK    |  Loop: B  Size: Hold X+LStick  |  SyncAll: LB+RB+Y  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Scratch: Hold LB/RB + Spin\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Shared Library  |  LT/RT: Shared Crossfader"
         : g_state.four_deck
         ? "4-DECK  |  LB/RB: Go/Flip Side  |  Same: LB+RStick(D3<->D1) RB+LStick(D2<->D4)  |  Cross: LB+RB+RStick(D1<->D2/D3<->D4) +LStick(D3<->D2/D1<->D4)\n"
-          "DECK    |  Loop: B  Size: Hold X+LStick  DropCut: X+B/X+A  SoloCut: X+Y  EqDrop: X+M2  |  Scratch: Hold LB+LStick / RB+RStick  |  Reset: LB+RB+R3  |  HC1-8: A=Hit R3=Clr\n"
+          "DECK    |  Loop: B  Size: Hold X+LStick  DropCut: X+B/X+A  SoloCut: X+Y  EqDrop: X+M2  |  SyncAll: LB+RB+Y  |  Scratch: Hold LB+LStick / RB+RStick  |  Reset: LB+RB+R3  |  HC1-8: A=Hit R3=Clr\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: 4-Deck Lib (Stick/LB/RB + A Load + B Back)  |  LT/RT: Crossfader"
         : "COMBOS  |  Cue->Play: Hold A(Cue)+B/M2  |  DropCut: X+B(Play)/X+A(HC1)  SoloCut: X+Y  EqDrop: X+M2  |  Scratch: Hold LB/RB + Spin Stick  |  Vol/EQ Swap: LB+RB+RStick\n"
-          "DECK    |  Loop: B  Size: Hold X+LStick  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2\n"
+          "DECK    |  Loop: B  Size: Hold X+LStick  |  SyncAll: LB+RB+Y  |  Reset(no Gain/Rate, SyncOff): LB+RB+R3  |  HC1-8: A=Hit R3=Clr  |  Off-Deck: Hold LB/RB + A/B/Y/M1/M2\n"
           "JUMPS   |  M1: Vol  M2: Play  L3: HC1  Back: Filter  |  Start: Lib (Stick + A Enter/Load + B Back)  |  LB/RB(tap): Mirror";
 
     const double avail = std::max(40.0, g_hypr.win_w - 16.0);

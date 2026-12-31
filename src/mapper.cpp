@@ -1570,12 +1570,18 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
         }
     }
 
-    // ---- Y: sync (+ cursor jump), override sync (no jump), or gated ----
+    // ---- Y: auto-sync all (LB+RB+Y), sync (+ cursor jump), override sync (no jump), or gated ----
     if (!in.y) {
         if (hold_y_.held) update_hold(hold_y_, false, 0, 0, out);
         y_swallowed_ = false;
     } else if (!y_swallowed_ && !hold_y_.held) {
-        if (ovr != 0) {
+        if (in.lb && in.rb && !library_mode()) {
+            bumper_chord_ = true;
+            end_scratch(out);
+            pulse_note(out, 2, 53); // ch 2 note 53 (0x35): autoSyncAll
+            record_event("SYNC ALL");
+            y_swallowed_ = true;
+        } else if (ovr != 0) {
             mark_override_used(ovr);
             update_hold(hold_y_, true, deck_to_channel(ovr), 38, out);
         } else if (library_mode()) {

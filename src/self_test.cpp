@@ -1689,6 +1689,37 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 m4.last_event() == "EQ DROP->D4 HC2",
             m4.last_event());
 
+        // 5d. v4.4 LB+RB+Y auto-sync all loaded decks to playing leader (ch 2 note 53 / 0x35).
+        const auto sync_all_focus = m4.focused();
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.lb = true;
+        g.rb = true;
+        run4(g, 1);
+        g.y = true;
+        run4(g, 2);
+        g.y = false;
+        run4(g, 1);
+        g.lb = false;
+        g.rb = false;
+        run4(g, 1);
+        idle4(1);
+        auto w_sa = win4(mark);
+        bool sa_no_sync38 = true;
+        for (const auto& e : w_sa) {
+            if ((e.type == xboxdj::MidiEvent::Type::NoteOn ||
+                 e.type == xboxdj::MidiEvent::Type::NoteOff) &&
+                e.data1 == 38)
+                sa_no_sync38 = false;
+        }
+        add("P14 v4.4 LB+RB+Y auto-sync all", "ch2 note 53 On/Off, SYNC ALL, focus kept, no note 38",
+            count_note(w_sa, xboxdj::MidiEvent::Type::NoteOn, 2, 53) == 1 &&
+                count_note(w_sa, xboxdj::MidiEvent::Type::NoteOff, 2, 53) == 1 &&
+                m4.last_event() == "SYNC ALL" &&
+                m4.focused() == sync_all_focus &&
+                sa_no_sync38,
+            m4.last_event());
+
         // 6. Validate all P14 MIDI bytes & zero stuck NoteOns + ALSA delivery.
         bool valid_midi = true;
         std::unordered_set<int> open_notes;

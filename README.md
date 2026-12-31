@@ -123,6 +123,7 @@ active deck):
 | **LB / RB** | Pure tap (release, unused): polar-opposite mirror jump. LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). In Library Mode a pure tap switches the active deck and the deck-picker target (LB = 1, RB = 2) without moving the cursor. |
 | **LB or RB held** | Off-deck override. Exactly one bumper routes new button presses to that deck and does not move focus or the active deck: A = Cue (note 37), A+M2/B = cue-play (note 55), B = beatloop (note 46), Y = Sync (note 38, no jump), X = Load / loop size, M2 = Play (note 36), M1 = PFL (note 43), D-pad Up/Down/Back/Start = holdable hotcues 1–4 (notes 39–42). Spin either stick past radius 0.45 to scratch that deck (note 56, CC 11). Counter-clockwise is forward (CC 11 > 64); clockwise rewinds (CC 11 < 64). X hold takes priority and sizes the loop instead. Releasing the bumper ends the scratch and does not mirror. A pure tap (no button, no scratch) still mirror-jumps. |
 | **LB + RB + Right Stick** | Rapid opposite-direction dual swap (default `12×` rate via `dual_swap_mult`, full `0..127` range, ~3–4 frames full sweep). Focused on **HiEq / MidEq / LoEq** (CC 2/3/4) swaps that EQ band on both paired decks across the full `0..127` range; focused on anything else (including Filter) falls back to **Volume** (CC 7). Dominant axis drives both sides in exact opposite directions (`+rightx` raises right deck / lowers left; stick up raises active deck / lowers other; stick down lowers active deck / raises other). Freezes Left Stick navigation and X-loop sizing, suppresses mirror jumps on release. Works in 1P (`D1↔D2`) and 2P (`P1: D3↔D1`, `P2: D2↔D4`). HUD lights both matching boxes with a gold `VOL SWAP` / `HI EQ SWAP` / `MID EQ SWAP` / `LO EQ SWAP` banner. |
+| **LB + RB + Y** | Auto-Sync All Loaded Decks (v4.4): emits `ch 3 / 0x92 note 0x35` (`XboxDJ.autoSyncAll`), locking the first playing deck as `sync_leader` first (so its BPM never shifts) and then enabling `sync_enabled` on all loaded decks so queued tracks snap immediately to it. Keeps cursor focus unchanged, records `SYNC ALL`, does not repeat while `Y` stays held, suppresses mirror/deck-flip on bumper release, and is gated off in Library Mode. Works identically in 1P 2D, 1P 4D, and 2P B2B. |
 | **LB + RB + R3** | Ultimate Active-Deck Reset: resets 5 knobs of the active deck (EQ Hi/Mid/Lo, Filter → 64, Volume → 100), force-emits those CCs, and pulses `syncOff` (note 65 / `0x41`) to turn Sync off without resetting Rate. Gain (CC 1) and Rate (CC 10) stay untouched and are not emitted. Suppresses both mirror jumps until the bumpers are released. This never enters scratch. |
 | **LT / RT** | Always-on crossfader (ch3 cc8) from anywhere — shares the exact same latched state as the Crossfader node. Stays live in Library Mode. |
 | **D-pad ↑ / ↓** | Library browse up / down (ch3 notes 44 / 45), including inside Sidebar and Tracks. In Deck Pick they toggle the target deck and do not scroll. Under a bumper hold they are hotcues 1 and 2 instead. |
@@ -197,7 +198,19 @@ and the incoming focused deck drops in with balanced EQ and neutral Filter
 (**Hi=`95` (75%), Mid=`95` (75%), Lo=`127`, Filter=`64`**) at max volume
 (**`Vol → 127`**). Cursor stays on the focused node (does not jump to `PLAY`),
 and `X` release emits no Track Load.
-Preset totals: **230 controls, 58 handlers** across all 4 decks.
+Preset totals: **231 controls, 59 handlers** across all 4 decks.
+
+### v4.4 — Auto-Sync All Loaded Decks (`LB + RB + Y`)
+
+Hold both bumpers (`LB + RB`) outside Library Mode and press **`Y`** to emit
+`ch 3 / 0x92 note 0x35` (`[Master]`, `XboxDJ.autoSyncAll`). Mixxx locks the
+first playing deck as `sync_leader` first (enabling `sync_enabled` on playing
+deck(s) before any queued decks so the playing track's BPM never shifts), then
+enables `sync_enabled = 1` on all loaded decks (`track_loaded > 0`) so queued
+tracks snap straight to the playing leader. Focus stays unchanged, `SYNC ALL`
+is recorded, holding `Y` does not repeat, releasing the bumpers suppresses
+mirror/deck-flip, and Library Mode gates the chord off. Works identically in
+1P 2-Deck, 1P 4-Deck, and 2P B2B.
 
 ## NoteOff hotcue/cue fix
 
@@ -264,7 +277,7 @@ dashboard (`--monitor`) remains available.
 |---------|-------|-----|
 | Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues 1–4*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start, 51–54 hotcue 1–4 clear, 55 cue-play, 56 scratch touch*, 57–60 hotcues 5–8*, 61–64 hotcue 5–8 clear, 65 sync off, 66 drop-cut play, 67 drop-cut HC1, 70 drop-cut stop out | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate, 11 scratch, 12 solo clean-cut (`0`=playhead, `1..8`=HC1–8) |
 | Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
-| Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down, 46 focus prev, 47 focus next, 48 focus tracks, 49 focus sidebar, 50 enter, 51 move left, 52 move right | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
+| Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down, 46 focus prev, 47 focus next, 48 focus tracks, 49 focus sidebar, 50 enter, 51 move left, 52 move right, 53 (`0x35`) autoSyncAll | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
 
 \* dual-bound NoteOn + NoteOff (cue, hotcues 1–8, scratch touch). Hotcue clear
 (51–54 and 61–64) and the cue-play latch (55) are NoteOn-only. Scratch CC 11

@@ -34,7 +34,9 @@
  *       0x47 (dropCutStartIn), 0x48 (dropCutStartInHC1) on all 4 decks.
  * v4.1: Hold X+Y solo clean-cut CC 0x0C (soloCutToHotcue) on all 4 decks:
  *       value 0 = play from playhead; value 1..8 = goto hotcue N + play.
- *       230 controls, 58 handlers.
+ * v4.4: LB+RB+Y ch 3 note 0x35 (autoSyncAll) locks playing leader first,
+ *       then enables sync across all loaded decks.
+ *       231 controls, 59 handlers.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -130,6 +132,29 @@ XboxDJ.sync = function (channel, control, value, status, group) {
 XboxDJ.syncOff = function (channel, control, value, status, group) {
     // v3.7 LB+RB+R3 deck reset turns Sync off without resetting rate.
     if (isPress(status, value)) engine.setValue(group, "sync_enabled", 0);
+};
+
+XboxDJ.autoSyncAll = function (channel, control, value, status, group) {
+    // v4.4 LB+RB+Y: lock playing deck as Sync Leader first (so its BPM never jumps),
+    // then enable Sync across all loaded decks so queued tracks snap straight to it.
+    if (!isPress(status, value)) return;
+    var leader = 0;
+    for (var d = 1; d <= 4; ++d) {
+        var grp = "[Channel" + d + "]";
+        if (engine.getValue(grp, "play") > 0) {
+            if (leader === 0) leader = d;
+            engine.setValue(grp, "sync_enabled", 1);
+        }
+    }
+    if (leader > 0) {
+        engine.setValue("[Channel" + leader + "]", "sync_leader", 1);
+    }
+    for (var d = 1; d <= 4; ++d) {
+        var grp = "[Channel" + d + "]";
+        if (engine.getValue(grp, "track_loaded") > 0 || engine.getValue(grp, "play") > 0) {
+            engine.setValue(grp, "sync_enabled", 1);
+        }
+    }
 };
 
 XboxDJ.dropCutPlay = function (channel, control, value, status, group) {
