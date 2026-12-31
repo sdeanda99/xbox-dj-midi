@@ -3580,7 +3580,7 @@ static void test_v42_eq_blend_drop() {
         run_col(m, g, 4);
         check(m.knob_value(2, 8) != 64, "v42 4D-a XF moved off center");
 
-        // Tweak D3 knobs off neutral so incoming reset to 64/64/64/64/127 is verified.
+        // Tweak D3 knobs off neutral so incoming reset to 127/127/127/64/127 is verified.
         check(walk_4d(m, xboxdj::D3_VOL), "v42 4D-a walk to D3_VOL");
         g = GamepadInput{}; g.righty = 1.0f; run_col(m, g, 16);
         check(m.knob_value(3, 7) <= 50, "v42 4D-a D3 Vol lowered <= 50");
@@ -3613,10 +3613,10 @@ static void test_v42_eq_blend_drop() {
             auto hi = cc_values(ev_xm2, ch, 2);
             auto mid = cc_values(ev_xm2, ch, 3);
             auto lo = cc_values(ev_xm2, ch, 4);
-            check(hi.size() == 1 && hi.front() == 64 && m.knob_value(ch, 2) == 64,
-                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Hi=64");
-            check(mid.size() == 1 && mid.front() == 44 && m.knob_value(ch, 3) == 44,
-                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=44");
+            check(hi.size() == 1 && hi.front() == 127 && m.knob_value(ch, 2) == 127,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Hi=127");
+            check(mid.size() == 1 && mid.front() == 127 && m.knob_value(ch, 3) == 127,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=127");
             check(lo.size() == 1 && lo.front() == 0 && m.knob_value(ch, 4) == 0,
                   "v42 4D-a outgoing ch" + std::to_string(ch) + " Lo=0");
             check(cc_values(ev_xm2, ch, 7).empty(),
@@ -3631,13 +3631,13 @@ static void test_v42_eq_blend_drop() {
         check(cc_values(ev_xm2, 2, 8).size() == 1 && cc_values(ev_xm2, 2, 8).front() == 64 &&
                   m.knob_value(2, 8) == 64,
               "v42 4D-a centers Crossfader ch2 CC8 = 64");
-        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 64 &&
-                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 64 &&
-                  cc_values(ev_xm2, 3, 4).size() == 1 && cc_values(ev_xm2, 3, 4).front() == 64 &&
+        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 127 &&
+                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 127 &&
+                  cc_values(ev_xm2, 3, 4).size() == 1 && cc_values(ev_xm2, 3, 4).front() == 127 &&
                   cc_values(ev_xm2, 3, 5).size() == 1 && cc_values(ev_xm2, 3, 5).front() == 64 &&
                   cc_values(ev_xm2, 3, 7).size() == 1 && cc_values(ev_xm2, 3, 7).front() == 127 &&
                   m.knob_value(3, 7) == 127,
-              "v42 4D-a incoming D3 flat EQ/Filter=64, Vol=127");
+              "v42 4D-a incoming D3 Hi/Mid/Lo=127, Filter=64, Vol=127");
         check(cc_values(ev_xm2, 3, 12).size() == 1 && cc_values(ev_xm2, 3, 12).front() == 3,
               "v42 4D-a emits ch3 CC12 = 3");
         check(m.focused() == xboxdj::D3_HC3 && m.active_deck() == 3,
@@ -3669,21 +3669,21 @@ static void test_v42_eq_blend_drop() {
         g.dpad_right = true;
         auto ev = run_col(m, g, 1);
 
-        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 64 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 44 &&
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 127 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 127 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && m.knob_value(0, 7) == d1_vol &&
                   !any_note(ev, 70),
-              "v42 2D-b outgoing D1 Hi=64 Mid=44 Lo=0, Vol untouched, no note 70");
+              "v42 2D-b outgoing D1 Hi=127 Mid=127 Lo=0, Vol untouched, no note 70");
         check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
               "v42 2D-b centers XF=64");
-        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 64 &&
-                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 64 &&
-                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 64 &&
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 127 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 127 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
                   cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
                   cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
                   cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
-              "v42 2D-b incoming D2 flat EQ/Filter=64, Vol=127, ch1 CC12=0");
+              "v42 2D-b incoming D2 Hi/Mid/Lo=127, Filter=64, Vol=127, ch1 CC12=0");
         check(!any_ch(ev, 3) && !any_ch(ev, 4), "v42 2D-b leaves ch3/ch4 untouched");
         check(m.focused() == xboxdj::D2_VOL && m.last_event() == "EQ DROP->D2",
               "v42 2D-b keeps focus on D2_VOL (no PLAY jump) and records EQ DROP->D2");
@@ -3714,18 +3714,18 @@ static void test_v42_eq_blend_drop() {
         g.dpad_right = true;
         auto ev = run_col(p1, g, 1);
 
-        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 64 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 44 &&
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 127 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 127 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
               "v42 2P-c cuts EQ ONLY on D1 (ch0), Vol untouched, no note 70");
-        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 64 &&
-                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 64 &&
-                  cc_values(ev, 3, 4).size() == 1 && cc_values(ev, 3, 4).front() == 64 &&
+        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 127 &&
+                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 127 &&
+                  cc_values(ev, 3, 4).size() == 1 && cc_values(ev, 3, 4).front() == 127 &&
                   cc_values(ev, 3, 5).size() == 1 && cc_values(ev, 3, 5).front() == 64 &&
                   cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 127 &&
                   cc_values(ev, 3, 12).size() == 1 && cc_values(ev, 3, 12).front() == 4,
-              "v42 2P-c emits ch3 flat EQ/Filter=64, Vol=127, CC12=4");
+              "v42 2P-c emits ch3 Hi/Mid/Lo=127, Filter=64, Vol=127, CC12=4");
         check(cc_values(ev, 2, 8).empty() && p1.crossfader_sent() == 28,
               "v42 2P-c leaves shared Crossfader untouched");
         check(!any_ch(ev, 1) && !any_ch(ev, 4),

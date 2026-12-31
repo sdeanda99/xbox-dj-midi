@@ -1658,17 +1658,17 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         }
         bool eqd_out_ok = true;
         for (int ch : {0, 1, 3}) {
-            if (!has_cc_val(w_eqd, ch, 2, 64) ||
-                !has_cc_val(w_eqd, ch, 3, 44) ||
+            if (!has_cc_val(w_eqd, ch, 2, 127) ||
+                !has_cc_val(w_eqd, ch, 3, 127) ||
                 !has_cc_val(w_eqd, ch, 4, 0))
                 eqd_out_ok = false;
         }
-        add("P14 v4.2 X+M2 eq-drop D4_HC2", "out Lo=0/Mid=44/Hi=64, D4 Vol=127 CC12=2",
+        add("P14 v4.2 X+M2 eq-drop D4_HC2", "out Hi=127/Mid=127/Lo=0, D4 EQ=127 Filter=64 Vol=127 CC12=2",
             walked_d4_hc2 && eqd_out_ok && eqd_no_stop70 && eqd_no_load44 &&
                 has_cc_val(w_eqd, 2, 8, 64) &&
-                has_cc_val(w_eqd, 4, 2, 64) &&
-                has_cc_val(w_eqd, 4, 3, 64) &&
-                has_cc_val(w_eqd, 4, 4, 64) &&
+                has_cc_val(w_eqd, 4, 2, 127) &&
+                has_cc_val(w_eqd, 4, 3, 127) &&
+                has_cc_val(w_eqd, 4, 4, 127) &&
                 has_cc_val(w_eqd, 4, 5, 64) &&
                 has_cc_val(w_eqd, 4, 7, 127) &&
                 has_cc_val(w_eqd, 4, 12, 2) &&

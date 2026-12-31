@@ -841,8 +841,9 @@ void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
 void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
     // Hold X + M2 (D-pad Right): automated EQ blend / bass-swap drop.
     // Outgoing deck(s) keep playing/looping (Vol untouched, no stop note 70)
-    // with bass killed (Lo=0, Mid=44, Hi=64); incoming focused deck drops in
-    // flat EQ/neutral Filter at max volume (Vol=127) via CC 12 = hotcue/0.
+    // with bass killed (Hi=127, Mid=127, Lo=0); incoming focused deck drops in
+    // max EQ with neutral Filter (Hi/Mid/Lo=127, Filter=64) at max volume (Vol=127)
+    // via CC 12 = hotcue/0.
     x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
 
     int target_deck = active_deck_;
@@ -868,9 +869,9 @@ void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
 
     auto blend_outgoing = [&](int out_d) {
         const int out_ch = deck_to_channel(out_d);
-        force_cc(out_ch, 2, 64); // High EQ: 0 dB unity
-        force_cc(out_ch, 3, 44); // Mid EQ: ~35% vocal/melody presence
-        force_cc(out_ch, 4, 0);  // Low EQ: complete bass kill
+        force_cc(out_ch, 2, 127); // High EQ: max
+        force_cc(out_ch, 3, 127); // Mid EQ: max
+        force_cc(out_ch, 4, 0);   // Low EQ: complete bass kill
     };
 
     if (is_1p_4deck()) {
@@ -886,11 +887,11 @@ void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
         force_cc(2, 8, 64);
     }
 
-    // Incoming (focused) deck: full-spectrum flat EQ, neutral filter, max volume.
-    force_cc(target_ch, 2, 64);  // High EQ
-    force_cc(target_ch, 3, 64);  // Mid EQ
-    force_cc(target_ch, 4, 64);  // Low EQ
-    force_cc(target_ch, 5, 64);  // Filter
+    // Incoming (focused) deck: max EQ, neutral filter, max volume.
+    force_cc(target_ch, 2, 127); // High EQ: max
+    force_cc(target_ch, 3, 127); // Mid EQ: max
+    force_cc(target_ch, 4, 127); // Low EQ: max
+    force_cc(target_ch, 5, 64);  // Filter: neutral flat
     force_cc(target_ch, 7, 127); // Volume = 100% max fader
 
     // Start target deck at the exact focused hotcue (1..8) or current playhead (0).
