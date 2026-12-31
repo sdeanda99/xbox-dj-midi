@@ -1630,8 +1630,20 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 no_load44 && no_sync38,
             m4.last_event());
 
-        // 5c. v4.2 X+M2 eq-drop on D4_HC2.
-        const bool walked_d4_hc2 = walk4(xboxdj::D4_HC2);
+        // 5c. v4.2/v4.3 X+M2 eq-drop on D4_HC2 (ensure prev_deck_ == 3 via D3_HC2 -> RB -> D4_HC2).
+        nav4(-1.0f, 0.0f); // D3_HC3 -> D3_HC2
+        auto tap_bumper = [&](bool right) {
+            xboxdj::GamepadInput gb;
+            if (right) gb.rb = true;
+            else gb.lb = true;
+            run4(gb, 1);
+            idle4(1);
+        };
+        tap_bumper(true);
+        if (m4.focused() == xboxdj::D2_HC2) tap_bumper(true); // ensure right_deck_ == 4
+        tap_bumper(false); // D4_HC2 -> D3_HC2 (left_deck_ == 3, right_deck_ == 4)
+        tap_bumper(true);  // D3_HC2 -> D4_HC2 (prev_deck_ == 3)
+        const bool on_d4_hc2 = (m4.focused() == xboxdj::D4_HC2 && m4.prev_deck() == 3);
         mark = p14.size();
         g = xboxdj::GamepadInput{};
         g.x = true;
@@ -1646,6 +1658,7 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
         auto w_eqd = win4(mark);
         bool eqd_no_load44 = true;
         bool eqd_no_stop70 = true;
+        bool eqd_idle_untouched = true;
         for (const auto& e : w_eqd) {
             if ((e.type == xboxdj::MidiEvent::Type::NoteOn ||
                  e.type == xboxdj::MidiEvent::Type::NoteOff) &&
@@ -1655,19 +1668,18 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                  e.type == xboxdj::MidiEvent::Type::NoteOff) &&
                 e.data1 == 70)
                 eqd_no_stop70 = false;
+            if (e.channel == 0 || e.channel == 1)
+                eqd_idle_untouched = false;
         }
-        bool eqd_out_ok = true;
-        for (int ch : {0, 1, 3}) {
-            if (!has_cc_val(w_eqd, ch, 2, 127) ||
-                !has_cc_val(w_eqd, ch, 3, 127) ||
-                !has_cc_val(w_eqd, ch, 4, 0))
-                eqd_out_ok = false;
-        }
-        add("P14 v4.2 X+M2 eq-drop D4_HC2", "out Hi=127/Mid=127/Lo=0, D4 EQ=127 Filter=64 Vol=127 CC12=2",
-            walked_d4_hc2 && eqd_out_ok && eqd_no_stop70 && eqd_no_load44 &&
+        const bool eqd_out_ok = has_cc_val(w_eqd, 3, 2, 95) &&
+                                has_cc_val(w_eqd, 3, 3, 95) &&
+                                has_cc_val(w_eqd, 3, 4, 0) &&
+                                !has_cc(w_eqd, 3, 7);
+        add("P14 v4.2 X+M2 eq-drop D4_HC2", "D3 95/95/0 (D1/D2 untouched), D4 95/95/127/64/127 CC12=2",
+            on_d4_hc2 && eqd_out_ok && eqd_idle_untouched && eqd_no_stop70 && eqd_no_load44 &&
                 has_cc_val(w_eqd, 2, 8, 64) &&
-                has_cc_val(w_eqd, 4, 2, 127) &&
-                has_cc_val(w_eqd, 4, 3, 127) &&
+                has_cc_val(w_eqd, 4, 2, 95) &&
+                has_cc_val(w_eqd, 4, 3, 95) &&
                 has_cc_val(w_eqd, 4, 4, 127) &&
                 has_cc_val(w_eqd, 4, 5, 64) &&
                 has_cc_val(w_eqd, 4, 7, 127) &&

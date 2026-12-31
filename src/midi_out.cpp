@@ -181,9 +181,9 @@ void MidiOut::send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value)
     emit(SND_SEQ_EVENT_CONTROLLER, channel, cc, value);
 }
 
-bool MidiOut::poll_four_deck_feedback(bool& four_deck_out) {
+bool MidiOut::poll_mixxx_feedback(MixxxFeedback& out) {
+    out = MixxxFeedback{};
     if (seq_ == nullptr) return false;
-    bool got = false;
     for (;;) {
         if (snd_seq_event_input_pending(seq_, 0) <= 0) {
             const int npfds = snd_seq_poll_descriptors_count(seq_, POLLIN);
@@ -211,14 +211,26 @@ bool MidiOut::poll_four_deck_feedback(bool& four_deck_out) {
         snd_seq_event_t* ev = nullptr;
         const int rc = snd_seq_event_input(seq_, &ev);
         if (rc == -EAGAIN || rc < 0 || ev == nullptr) break;
-        if (ev->type == SND_SEQ_EVENT_CONTROLLER &&
-            ev->data.control.channel == 2 &&
-            ev->data.control.param == 126) {
-            four_deck_out = (ev->data.control.value >= 64);
-            got = true;
+        if (ev->type == SND_SEQ_EVENT_CONTROLLER && ev->data.control.channel == 2) {
+            if (ev->data.control.param == 126) {
+                out.has_four_deck = true;
+                out.four_deck = (ev->data.control.value >= 64);
+            } else if (ev->data.control.param == 125) {
+                out.has_playing_mask = true;
+                out.playing_mask = static_cast<std::uint8_t>(ev->data.control.value & 0x0F);
+            }
         }
     }
-    return got;
+    return out.has_four_deck || out.has_playing_mask;
+}
+
+bool MidiOut::poll_four_deck_feedback(bool& four_deck_out) {
+    MixxxFeedback fb;
+    if (poll_mixxx_feedback(fb) && fb.has_four_deck) {
+        four_deck_out = fb.four_deck;
+        return true;
+    }
+    return false;
 }
 
 int MidiOut::subscriber_count() const {

@@ -202,6 +202,9 @@ int focused_channel() const;      // effective MIDI channel (0..4) for focused n
 std::string focused_id_str() const; // e.g. "D3_VOL" when Left player is on Deck 3
 std::string focused_label() const;  // e.g. "Vol D3" when Left player is on Deck 3
 int active_deck() const { return active_deck_; } // 1..4
+int prev_deck() const { return prev_deck_; }     // last deck cursor moved from
+void set_playing_mask(std::uint8_t mask) { playing_mask_ = static_cast<std::uint8_t>(mask & 0x0Fu); }
+std::uint8_t playing_mask() const { return playing_mask_; }
 bool library_mode() const { return library_stage_ != LibraryStage::Off; }
 int library_stage() const { return static_cast<int>(library_stage_); }
 int library_target_deck() const { return library_deck_; }
@@ -257,6 +260,8 @@ double shape_trigger(double t) const; // t in [0, 1]  -> [0, 1]
 void emit_cc(std::vector<MidiEvent>& out, int channel, int cc, int value, int& sent);
 void update_hold(Hold& h, bool pressed, int ch, int note, std::vector<MidiEvent>& out);
 void emit_loop_size(std::vector<MidiEvent>& out, int sign); // -1 double, +1 halve
+void set_active_deck(int d); // remembers prev_deck_ when switching decks
+std::vector<int> outgoing_decks_for_drop(int target_deck, bool single_fallback) const;
 void set_focused(NodeId n); // updates active_deck in Single mode
 void move_nav(int axis, int sign);
 void reset_nav();
@@ -284,6 +289,8 @@ bool four_deck_ = false;
 // Cursor + active deck + per-side remembered decks for 1P 4-Deck mode.
 NodeId focused_ = CROSSFADER;
 int active_deck_ = 1;
+int prev_deck_ = 2;
+std::uint8_t playing_mask_ = 0; // bit 0..3 = Deck 1..4 live playing state from Mixxx
 int left_deck_ = 1;
 int right_deck_ = 2;
 

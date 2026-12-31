@@ -17,6 +17,13 @@ struct SeqPortInfo {
     bool readable = false; // port can be subscribed for reading (SND_SEQ_PORT_CAP_SUBS_READ)
 };
 
+struct MixxxFeedback {
+    bool has_four_deck = false;
+    bool four_deck = false;
+    bool has_playing_mask = false;
+    std::uint8_t playing_mask = 0; // bit 0..3 = Deck 1..4 playing
+};
+
 class MidiOut {
 public:
     MidiOut() = default;
@@ -34,8 +41,12 @@ public:
     void send_cc(std::uint8_t channel, std::uint8_t cc, std::uint8_t value);
 
     // Non-blocking drain of incoming ALSA events looking for Mixxx live
-    // 4-deck feedback (channel 2, CC 126 / 0x7E: value >= 64 => 4-deck).
+    // feedback on channel 2: CC 126 / 0x7E (show_4decks) and CC 125 / 0x7D
+    // (4-bit playing deck bitmask, bit 0..3 = Deck 1..4).
     // Returns true if at least one matching event was received.
+    bool poll_mixxx_feedback(MixxxFeedback& out);
+
+    // Thin wrapper over poll_mixxx_feedback() for 4-deck feedback only.
     bool poll_four_deck_feedback(bool& four_deck_out);
 
     // Number of ports currently subscribed to read from our output port.

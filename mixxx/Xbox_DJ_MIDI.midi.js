@@ -63,6 +63,7 @@ function sameSideOtherGroup(group) {
 }
 
 XboxDJ._show4Conn = null;
+XboxDJ._playConns = [];
 
 XboxDJ.init = function (id, debugging) {
     var sync4 = function (val) {
@@ -74,6 +75,24 @@ XboxDJ.init = function (id, debugging) {
         XboxDJ._show4Conn = engine.makeConnection("[Skin]", "show_4decks", sync4);
     }
     sync4(engine.getValue("[Skin]", "show_4decks"));
+
+    var syncPlay = function () {
+        if (typeof midi !== "undefined" && midi && typeof midi.sendShortMsg === "function") {
+            var mask = 0;
+            for (var d = 1; d <= 4; ++d) {
+                if (engine.getValue("[Channel" + d + "]", "play") > 0) mask |= (1 << (d - 1));
+            }
+            midi.sendShortMsg(0xB2, 0x7D, mask);
+        }
+    };
+    XboxDJ._playConns = [];
+    if (typeof engine.makeConnection === "function") {
+        for (var d = 1; d <= 4; ++d) {
+            var c = engine.makeConnection("[Channel" + d + "]", "play", syncPlay);
+            if (c) XboxDJ._playConns.push(c);
+        }
+    }
+    syncPlay();
 };
 
 XboxDJ.shutdown = function () {
@@ -81,6 +100,15 @@ XboxDJ.shutdown = function () {
         XboxDJ._show4Conn.disconnect();
     }
     XboxDJ._show4Conn = null;
+    if (XboxDJ._playConns) {
+        for (var i = 0; i < XboxDJ._playConns.length; ++i) {
+            var c = XboxDJ._playConns[i];
+            if (c && typeof c.disconnect === "function") {
+                c.disconnect();
+            }
+        }
+    }
+    XboxDJ._playConns = [];
 };
 
 // ---- Deck buttons -------------------------------------------------------

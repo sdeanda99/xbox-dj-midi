@@ -130,10 +130,12 @@ const calls = [];
 const connections = [];
 const engineState = { loop_enabled: 0, hotcue_1_enabled: 0 };
 const rateState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
+const playState = { "[Channel1]": 0, "[Channel2]": 0, "[Channel3]": 0, "[Channel4]": 0 };
 const engine = {
     getValue: (group, key) => {
         calls.push({ fn: "getValue", args: [group, key] });
         if (key === "rate") return rateState[group] ?? 0;
+        if (key === "play") return playState[group] ?? 0;
         return engineState[key] ?? 0;
     },
     setValue: (group, key, value) => {
@@ -523,19 +525,24 @@ for (const [name, ok] of FEATURES)
     delete engineState.hotcue_6_enabled;
 }
 
-// ------------------------------------------- live 4-deck feedback pass -----
+// ------------------------------------------- live 4-deck & play feedback ---
 {
     calls.length = 0;
     connections.length = 0;
     engineState.show_4decks = 0;
+    for (let d = 1; d <= 4; ++d) playState[`[Channel${d}]`] = 0;
     sandbox.XboxDJ.init("Xbox DJ MIDI", false);
     const initConn = connections.find((c) => c.group === "[Skin]" && c.key === "show_4decks");
-    const initMsg = calls.filter((c) => c.fn === "sendShortMsg");
+    const playConns = [1, 2, 3, 4].map((d) =>
+        connections.find((c) => c.group === `[Channel${d}]` && c.key === "play"));
+    const initMsgs = calls.filter((c) => c.fn === "sendShortMsg");
+    const init4Ok = initMsgs.some((m) => m.args[0] === 0xB2 && m.args[1] === 0x7E && m.args[2] === 0);
+    const initPlayOk = initMsgs.some((m) => m.args[0] === 0xB2 && m.args[1] === 0x7D && m.args[2] === 0);
     const initOk = Boolean(initConn)
-        && initMsg.length === 1
-        && initMsg[0].args[0] === 0xB2
-        && initMsg[0].args[1] === 0x7E
-        && initMsg[0].args[2] === 0;
+        && playConns.every(Boolean)
+        && initMsgs.length === 2
+        && init4Ok
+        && initPlayOk;
 
     calls.length = 0;
     engineState.show_4decks = 1;
@@ -555,12 +562,47 @@ for (const [name, ok] of FEATURES)
         && offMsg[0].args[1] === 0x7E
         && offMsg[0].args[2] === 0;
 
+    // Live 4-bit play bitmask (0xB2 0x7D): D1 on -> 0x01, +D3 on -> 0x05, D1 off -> 0x04
+    calls.length = 0;
+    playState["[Channel1]"] = 1;
+    if (playConns[0]) playConns[0].cb(1);
+    const p1Msg = calls.filter((c) => c.fn === "sendShortMsg");
+    const p1Ok = p1Msg.length === 1
+        && p1Msg[0].args[0] === 0xB2
+        && p1Msg[0].args[1] === 0x7D
+        && p1Msg[0].args[2] === 0x01;
+
+    calls.length = 0;
+    playState["[Channel3]"] = 1;
+    if (playConns[2]) playConns[2].cb(1);
+    const p13Msg = calls.filter((c) => c.fn === "sendShortMsg");
+    const p13Ok = p13Msg.length === 1
+        && p13Msg[0].args[0] === 0xB2
+        && p13Msg[0].args[1] === 0x7D
+        && p13Msg[0].args[2] === 0x05;
+
+    calls.length = 0;
+    playState["[Channel1]"] = 0;
+    if (playConns[0]) playConns[0].cb(0);
+    const p3Msg = calls.filter((c) => c.fn === "sendShortMsg");
+    const p3Ok = p3Msg.length === 1
+        && p3Msg[0].args[0] === 0xB2
+        && p3Msg[0].args[1] === 0x7D
+        && p3Msg[0].args[2] === 0x04;
+
     sandbox.XboxDJ.shutdown();
-    const discOk = Boolean(initConn) && initConn.disconnected === true && sandbox.XboxDJ._show4Conn === null;
+    const disc4Ok = Boolean(initConn) && initConn.disconnected === true && sandbox.XboxDJ._show4Conn === null;
+    const discPlayOk = playConns.length === 4
+        && playConns.every((c) => Boolean(c) && c.disconnected === true)
+        && Array.isArray(sandbox.XboxDJ._playConns)
+        && sandbox.XboxDJ._playConns.length === 0;
 
     check("live 4-deck feedback init/toggle/shutdown (0xB2 0x7E)",
-        initOk && onOk && offOk && discOk,
-        `init=${initOk} on=${onOk} off=${offOk} disc=${discOk}`);
+        initOk && onOk && offOk && disc4Ok,
+        `init=${initOk} on=${onOk} off=${offOk} disc=${disc4Ok}`);
+    check("live play bitmask feedback init/updates/shutdown (0xB2 0x7D)",
+        initPlayOk && p1Ok && p13Ok && p3Ok && discPlayOk,
+        `init=${initPlayOk} d1=${p1Ok} d1d3=${p13Ok} d3=${p3Ok} disc=${discPlayOk}`);
 }
 
 // ---------------------------------------------------------------- report ---

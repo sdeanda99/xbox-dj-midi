@@ -486,6 +486,8 @@ void Mapper::reset() {
     }
     left_deck_ = 1;
     right_deck_ = 2;
+    prev_deck_ = other_deck(active_deck_);
+    playing_mask_ = 0;
     nav_active_ = false;
     nav_axis_ = 0;
     nav_sign_ = 0;
@@ -613,22 +615,61 @@ void Mapper::emit_loop_size(std::vector<MidiEvent>& out, int sign) {
     x_used_for_loop_ = true;
 }
 
+void Mapper::set_active_deck(int d) {
+    if (d != active_deck_ && d >= 1 && d <= 4) {
+        prev_deck_ = active_deck_;
+        active_deck_ = d;
+    }
+}
+
+std::vector<int> Mapper::outgoing_decks_for_drop(int target_deck, bool single_fallback) const {
+    std::vector<int> candidates;
+    if (is_1p_4deck()) {
+        for (int d = 1; d <= 4; ++d) {
+            if (d != target_deck) candidates.push_back(d);
+        }
+    } else if (side_ == PlayerSide::Single) {
+        for (int d = 1; d <= 2; ++d) {
+            if (d != target_deck) candidates.push_back(d);
+        }
+    } else {
+        if (lb_deck() != target_deck) candidates.push_back(lb_deck());
+        if (rb_deck() != target_deck) candidates.push_back(rb_deck());
+    }
+
+    std::vector<int> playing;
+    for (int d : candidates) {
+        if (d >= 1 && d <= 4 && (playing_mask_ & (1u << (d - 1))) != 0) {
+            playing.push_back(d);
+        }
+    }
+    if (!playing.empty()) return playing;
+
+    if (single_fallback) {
+        if (std::find(candidates.begin(), candidates.end(), prev_deck_) != candidates.end()) {
+            return {prev_deck_};
+        }
+        return {other_deck(target_deck)};
+    }
+    return candidates;
+}
+
 void Mapper::set_focused(NodeId n) {
     focused_ = n;
     if (side_ == PlayerSide::Single) {
         const Node& nn = kNodes[n];
         if (is_1p_4deck()) {
             if (nn.deck == 1 || nn.deck == 3) {
-                active_deck_ = nn.deck;
+                set_active_deck(nn.deck);
                 left_deck_ = nn.deck;
             } else if (nn.deck == 2 || nn.deck == 4) {
-                active_deck_ = nn.deck;
+                set_active_deck(nn.deck);
                 right_deck_ = nn.deck;
             }
             // deck == 0 (master / crossfader) keeps active_deck_, left_deck_, right_deck_.
         } else {
-            if (nn.deck == 1) active_deck_ = 1;
-            else if (nn.deck == 2) active_deck_ = 2;
+            if (nn.deck == 1) set_active_deck(1);
+            else if (nn.deck == 2) set_active_deck(2);
             // deck == 0 (master / crossfader) keeps the active deck.
         }
     }
@@ -771,14 +812,15 @@ void Mapper::drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1) {
         // 2P same-side drop-cut (0x44 play / 0x45 hotcue1 + play: D1<->D3 or D2<->D4).
         // Leaves shared crossfader untouched and preserves relative node focus.
         pulse_note(out, to_ch, use_hotcue1 ? 69 : 68);
-        active_deck_ = to_deck;
+        set_active_deck(to_deck);
     }
 
     record_event((use_hotcue1 ? "DROP HC1 D" : "DROP->D") + std::to_string(to_deck));
 }
 
 void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
-    // Hold X + Y: cut & stop all other decks in this controller's domain,
+    // Hold X + Y: cut & stop playing other decks in this controller's domain
+    // (or all other decks when playing_mask_ == 0 for offline compat),
     // keep cursor right on focused_, and launch the focused deck (or focused HC1..HC8).
     x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
 
@@ -803,12 +845,8 @@ void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
         pulse_note(out, out_ch, 70);
     };
 
-    if (is_1p_4deck()) {
-        for (int d = 1; d <= 4; ++d) {
-            if (d != target_deck) cut_outgoing(d);
-        }
-    } else {
-        cut_outgoing(other_deck(target_deck));
+    for (int d : outgoing_decks_for_drop(target_deck, /*single_fallback=*/false)) {
+        cut_outgoing(d);
     }
 
     if (side_ == PlayerSide::Single) {
@@ -841,9 +879,9 @@ void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
 void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
     // Hold X + M2 (D-pad Right): automated EQ blend / bass-swap drop.
     // Outgoing deck(s) keep playing/looping (Vol untouched, no stop note 70)
-    // with bass killed (Hi=127, Mid=127, Lo=0); incoming focused deck drops in
-    // max EQ with neutral Filter (Hi/Mid/Lo=127, Filter=64) at max volume (Vol=127)
-    // via CC 12 = hotcue/0.
+    // with bass killed (Hi=95, Mid=95, Lo=0); incoming focused deck drops in
+    // with balanced 75% Hi/Mid and full Low (Hi=95, Mid=95, Lo=127, Filter=64)
+    // at max volume (Vol=127) via CC 12 = hotcue/0.
     x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
 
     int target_deck = active_deck_;
@@ -869,17 +907,13 @@ void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
 
     auto blend_outgoing = [&](int out_d) {
         const int out_ch = deck_to_channel(out_d);
-        force_cc(out_ch, 2, 127); // High EQ: max
-        force_cc(out_ch, 3, 127); // Mid EQ: max
-        force_cc(out_ch, 4, 0);   // Low EQ: complete bass kill
+        force_cc(out_ch, 2, 95); // High EQ: 75%
+        force_cc(out_ch, 3, 95); // Mid EQ: 75%
+        force_cc(out_ch, 4, 0);  // Low EQ: complete bass kill
     };
 
-    if (is_1p_4deck()) {
-        for (int d = 1; d <= 4; ++d) {
-            if (d != target_deck) blend_outgoing(d);
-        }
-    } else {
-        blend_outgoing(other_deck(target_deck));
+    for (int d : outgoing_decks_for_drop(target_deck, /*single_fallback=*/true)) {
+        blend_outgoing(d);
     }
 
     if (side_ == PlayerSide::Single) {
@@ -887,9 +921,9 @@ void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
         force_cc(2, 8, 64);
     }
 
-    // Incoming (focused) deck: max EQ, neutral filter, max volume.
-    force_cc(target_ch, 2, 127); // High EQ: max
-    force_cc(target_ch, 3, 127); // Mid EQ: max
+    // Incoming (focused) deck: 75% Hi/Mid, max Low, neutral filter, max volume.
+    force_cc(target_ch, 2, 95);  // High EQ: 75%
+    force_cc(target_ch, 3, 95);  // Mid EQ: 75%
     force_cc(target_ch, 4, 127); // Low EQ: max
     force_cc(target_ch, 5, 64);  // Filter: neutral flat
     force_cc(target_ch, 7, 127); // Volume = 100% max fader
@@ -1127,10 +1161,10 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
                                            ? left_deck_
                                            : (library_deck_ == 1 ? 3 : 1);
                     library_deck_ = target;
-                    active_deck_ = target;
+                    set_active_deck(target);
                     left_deck_ = target;
                 } else {
-                    active_deck_ = lb_deck();
+                    set_active_deck(lb_deck());
                     library_deck_ = lb_deck();
                 }
             } else if (!in.rb) {
@@ -1149,7 +1183,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
                         set_focused(D1_VOL);
                     }
                 } else if (active_deck_ != lb_deck()) {
-                    active_deck_ = lb_deck();
+                    set_active_deck(lb_deck());
                     record_event("DECK D" + std::to_string(active_deck_));
                 }
             }
@@ -1166,10 +1200,10 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
                                            ? right_deck_
                                            : (library_deck_ == 2 ? 4 : 2);
                     library_deck_ = target;
-                    active_deck_ = target;
+                    set_active_deck(target);
                     right_deck_ = target;
                 } else {
-                    active_deck_ = rb_deck();
+                    set_active_deck(rb_deck());
                     library_deck_ = rb_deck();
                 }
             } else if (!in.lb) {
@@ -1188,7 +1222,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
                         set_focused(D2_VOL);
                     }
                 } else if (active_deck_ != rb_deck()) {
-                    active_deck_ = rb_deck();
+                    set_active_deck(rb_deck());
                     record_event("DECK D" + std::to_string(active_deck_));
                 }
             }
@@ -1474,7 +1508,7 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
                 reset_nav();
                 record_event("PICK DECK");
             } else if (library_stage_ == LibraryStage::DeckPick) {
-                active_deck_ = library_deck_;
+                set_active_deck(library_deck_);
                 if (is_1p_4deck()) {
                     if (library_deck_ == 1 || library_deck_ == 3) left_deck_ = library_deck_;
                     else if (library_deck_ == 2 || library_deck_ == 4) right_deck_ = library_deck_;

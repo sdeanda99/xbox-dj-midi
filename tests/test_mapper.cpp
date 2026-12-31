@@ -3601,6 +3601,8 @@ static void test_v42_eq_blend_drop() {
         const int d4_vol = m.knob_value(4, 7);
 
         check(walk_4d(m, xboxdj::D3_HC3), "v42 4D-a walk to D3_HC3");
+        // Mark all other decks (D1, D2, D4) as playing to exercise multi-deck EQ blend drop.
+        m.set_playing_mask(0b1011);
 
         g = GamepadInput{};
         g.x = true;
@@ -3613,10 +3615,10 @@ static void test_v42_eq_blend_drop() {
             auto hi = cc_values(ev_xm2, ch, 2);
             auto mid = cc_values(ev_xm2, ch, 3);
             auto lo = cc_values(ev_xm2, ch, 4);
-            check(hi.size() == 1 && hi.front() == 127 && m.knob_value(ch, 2) == 127,
-                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Hi=127");
-            check(mid.size() == 1 && mid.front() == 127 && m.knob_value(ch, 3) == 127,
-                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=127");
+            check(hi.size() == 1 && hi.front() == 95 && m.knob_value(ch, 2) == 95,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Hi=95");
+            check(mid.size() == 1 && mid.front() == 95 && m.knob_value(ch, 3) == 95,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=95");
             check(lo.size() == 1 && lo.front() == 0 && m.knob_value(ch, 4) == 0,
                   "v42 4D-a outgoing ch" + std::to_string(ch) + " Lo=0");
             check(cc_values(ev_xm2, ch, 7).empty(),
@@ -3631,13 +3633,13 @@ static void test_v42_eq_blend_drop() {
         check(cc_values(ev_xm2, 2, 8).size() == 1 && cc_values(ev_xm2, 2, 8).front() == 64 &&
                   m.knob_value(2, 8) == 64,
               "v42 4D-a centers Crossfader ch2 CC8 = 64");
-        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 127 &&
-                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 127 &&
+        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 95 &&
+                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 95 &&
                   cc_values(ev_xm2, 3, 4).size() == 1 && cc_values(ev_xm2, 3, 4).front() == 127 &&
                   cc_values(ev_xm2, 3, 5).size() == 1 && cc_values(ev_xm2, 3, 5).front() == 64 &&
                   cc_values(ev_xm2, 3, 7).size() == 1 && cc_values(ev_xm2, 3, 7).front() == 127 &&
                   m.knob_value(3, 7) == 127,
-              "v42 4D-a incoming D3 Hi/Mid/Lo=127, Filter=64, Vol=127");
+              "v42 4D-a incoming D3 Hi=95 Mid=95 Lo=127, Filter=64, Vol=127");
         check(cc_values(ev_xm2, 3, 12).size() == 1 && cc_values(ev_xm2, 3, 12).front() == 3,
               "v42 4D-a emits ch3 CC12 = 3");
         check(m.focused() == xboxdj::D3_HC3 && m.active_deck() == 3,
@@ -3669,21 +3671,21 @@ static void test_v42_eq_blend_drop() {
         g.dpad_right = true;
         auto ev = run_col(m, g, 1);
 
-        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 127 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 127 &&
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && m.knob_value(0, 7) == d1_vol &&
                   !any_note(ev, 70),
-              "v42 2D-b outgoing D1 Hi=127 Mid=127 Lo=0, Vol untouched, no note 70");
+              "v42 2D-b outgoing D1 Hi=95 Mid=95 Lo=0, Vol untouched, no note 70");
         check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
               "v42 2D-b centers XF=64");
-        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 127 &&
-                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 127 &&
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
                   cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
                   cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
                   cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
                   cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
-              "v42 2D-b incoming D2 Hi/Mid/Lo=127, Filter=64, Vol=127, ch1 CC12=0");
+              "v42 2D-b incoming D2 Hi=95 Mid=95 Lo=127, Filter=64, Vol=127, ch1 CC12=0");
         check(!any_ch(ev, 3) && !any_ch(ev, 4), "v42 2D-b leaves ch3/ch4 untouched");
         check(m.focused() == xboxdj::D2_VOL && m.last_event() == "EQ DROP->D2",
               "v42 2D-b keeps focus on D2_VOL (no PLAY jump) and records EQ DROP->D2");
@@ -3714,18 +3716,18 @@ static void test_v42_eq_blend_drop() {
         g.dpad_right = true;
         auto ev = run_col(p1, g, 1);
 
-        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 127 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 127 &&
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
-              "v42 2P-c cuts EQ ONLY on D1 (ch0), Vol untouched, no note 70");
-        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 127 &&
-                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 127 &&
+              "v42 2P-c cuts EQ ONLY on D1 (ch0, 95/95/0), Vol untouched, no note 70");
+        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 95 &&
+                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 95 &&
                   cc_values(ev, 3, 4).size() == 1 && cc_values(ev, 3, 4).front() == 127 &&
                   cc_values(ev, 3, 5).size() == 1 && cc_values(ev, 3, 5).front() == 64 &&
                   cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 127 &&
                   cc_values(ev, 3, 12).size() == 1 && cc_values(ev, 3, 12).front() == 4,
-              "v42 2P-c emits ch3 Hi/Mid/Lo=127, Filter=64, Vol=127, CC12=4");
+              "v42 2P-c emits ch3 Hi=95 Mid=95 Lo=127, Filter=64, Vol=127, CC12=4");
         check(cc_values(ev, 2, 8).empty() && p1.crossfader_sent() == 28,
               "v42 2P-c leaves shared Crossfader untouched");
         check(!any_ch(ev, 1) && !any_ch(ev, 4),
@@ -3741,8 +3743,278 @@ static void test_v42_eq_blend_drop() {
     }
 }
 
+// v4.3: Live 4-bit play-mask targeting (CC 125) and prev_deck_ fallback.
+static void test_v43_playing_mask_targeting() {
+    auto bfs_hop_4d = [](const Mapper& m, NodeId from, NodeId target) -> std::optional<Hop> {
+        if (from == target) return std::nullopt;
+        std::unordered_set<NodeId> seen{from};
+        struct QItem { NodeId node; NodeId first; int axis; int sign; };
+        std::queue<QItem> q;
+        const int dirs[4][2] = {{1, 1}, {1, -1}, {2, 1}, {2, -1}};
+        for (const auto& d : dirs) {
+            const NodeId nxt = m.neighbor(from, d[0], d[1]);
+            if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second) {
+                q.push({nxt, nxt, d[0], d[1]});
+            }
+        }
+        while (!q.empty()) {
+            const QItem cur = q.front();
+            q.pop();
+            if (cur.node == target) {
+                return Hop{cur.first,
+                           cur.axis == 1 ? static_cast<float>(cur.sign) : 0.0f,
+                           cur.axis == 2 ? static_cast<float>(cur.sign) : 0.0f};
+            }
+            for (const auto& d : dirs) {
+                const NodeId nxt = m.neighbor(cur.node, d[0], d[1]);
+                if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second) {
+                    q.push({nxt, cur.first, cur.axis, cur.sign});
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
+    auto walk_4d = [&](Mapper& m, NodeId target) -> bool {
+        for (int guard = 0; guard < 200 && m.focused() != target; ++guard) {
+            auto hop = bfs_hop_4d(m, m.focused(), target);
+            if (!hop) return false;
+            GamepadInput g;
+            g.leftx = hop->lx;
+            g.lefty = hop->ly;
+            feed(m, g, 1);
+            feed(m, GamepadInput{}, 1);
+            if (m.focused() != hop->next) return false;
+        }
+        return m.focused() == target;
+    };
+
+    auto any_note = [](const std::vector<MidiEvent>& evs, int note) {
+        for (const auto& e : evs)
+            if ((e.type == MidiEvent::Type::NoteOn || e.type == MidiEvent::Type::NoteOff) &&
+                e.data1 == note)
+                return true;
+        return false;
+    };
+
+    auto any_ch = [](const std::vector<MidiEvent>& evs, int ch) {
+        for (const auto& e : evs)
+            if (e.channel == ch) return true;
+        return false;
+    };
+
+    // a. 1P 4-Deck with playing_mask = 0b0001 (ONLY D1 playing) on D2_HC3: Hold X + M2.
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        check(walk_4d(m, xboxdj::D2_HC3), "v43 a walk to D2_HC3");
+        m.set_playing_mask(0b0001);
+        check(m.playing_mask() == 0b0001, "v43 a playing_mask == 0b0001");
+
+        GamepadInput g;
+        g.x = true;
+        run_col(m, g, 1);
+        g.dpad_right = true;
+        auto ev = run_col(m, g, 1);
+
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
+                  cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
+                  cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
+              "v43 a ch0 (D1) gets Hi=95 Mid=95 Lo=0, no Vol/stop");
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+                  cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
+                  cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
+                  cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 3,
+              "v43 a ch1 (D2) gets 95/95/127/64/127 + CC12=3");
+        check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
+              "v43 a ch2 CC8=64");
+        check(!any_ch(ev, 3) && !any_ch(ev, 4),
+              "v43 a ZERO MIDI events on ch3 (D3) and ch4 (D4)");
+        check(m.knob_value(3, 4) == 64 && m.knob_value(4, 4) == 64,
+              "v43 a idle D3/D4 EQ latches untouched");
+    }
+
+    // b. 1P 4-Deck with playing_mask = 0b0101 (D1 + D3 playing) on D2_PLAY: Hold X + M2.
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        check(walk_4d(m, xboxdj::D2_PLAY), "v43 b walk to D2_PLAY");
+        m.set_playing_mask(0b0101);
+
+        GamepadInput g;
+        g.x = true;
+        run_col(m, g, 1);
+        g.dpad_right = true;
+        auto ev = run_col(m, g, 1);
+
+        for (int ch : {0, 3}) {
+            check(cc_values(ev, ch, 2).size() == 1 && cc_values(ev, ch, 2).front() == 95 &&
+                      cc_values(ev, ch, 3).size() == 1 && cc_values(ev, ch, 3).front() == 95 &&
+                      cc_values(ev, ch, 4).size() == 1 && cc_values(ev, ch, 4).front() == 0 &&
+                      cc_values(ev, ch, 7).empty() && !any_note(ev, 70),
+                  "v43 b ch" + std::to_string(ch) + " gets Hi=95 Mid=95 Lo=0, no Vol/stop");
+        }
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+                  cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
+                  cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
+                  cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
+              "v43 b ch1 (D2) gets 95/95/127/64/127 + CC12=0");
+        check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
+              "v43 b ch2 CC8=64");
+        check(!any_ch(ev, 4), "v43 b ZERO MIDI events on ch4 (D4)");
+        check(m.knob_value(4, 4) == 64, "v43 b idle D4 EQ latch untouched");
+    }
+
+    // c. 1P 4-Deck with playing_mask = 0 (prev_deck_ fallback): D1 -> D2_VOL.
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        check(walk_4d(m, xboxdj::D1_VOL), "v43 c walk to D1_VOL");
+        GamepadInput step;
+        step.leftx = 1.0f;
+        feed(m, step, 1);
+        feed(m, GamepadInput{}, 1);
+        check(m.focused() == xboxdj::D2_VOL && m.prev_deck() == 1 && m.playing_mask() == 0,
+              "v43 c walked D1_VOL -> D2_VOL with prev_deck() == 1 and playing_mask == 0");
+
+        GamepadInput g;
+        g.x = true;
+        run_col(m, g, 1);
+        g.dpad_right = true;
+        auto ev = run_col(m, g, 1);
+
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
+                  cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
+                  cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
+              "v43 c fallback targets ONLY D1 (ch0) 95/95/0, no Vol/stop");
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+                  cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
+                  cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
+                  cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
+              "v43 c incoming D2 (ch1) gets 95/95/127/64/127 + CC12=0");
+        check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
+              "v43 c ch2 CC8=64");
+        check(!any_ch(ev, 3) && !any_ch(ev, 4),
+              "v43 c ZERO MIDI events on ch3 (D3) and ch4 (D4)");
+        check(m.knob_value(3, 2) == 64 && m.knob_value(3, 4) == 64 &&
+                  m.knob_value(4, 2) == 64 && m.knob_value(4, 4) == 64,
+              "v43 c idle D3/D4 latches completely untouched");
+    }
+
+    // d. 1P 4-Deck Hold X + Y with playing_mask = 0b0001 (ONLY D1 playing) on D2_HC3.
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        check(walk_4d(m, xboxdj::D2_HC3), "v43 d walk to D2_HC3");
+        m.set_playing_mask(0b0001);
+        const int d3_vol = m.knob_value(3, 7);
+        const int d4_vol = m.knob_value(4, 7);
+
+        GamepadInput g;
+        g.x = true;
+        run_col(m, g, 1);
+        g.y = true;
+        auto ev = run_col(m, g, 1);
+
+        check(cc_values(ev, 0, 7).size() == 1 && cc_values(ev, 0, 7).front() == 0 &&
+                  count_note(ev, MidiEvent::Type::NoteOn, 0, 70) == 1 &&
+                  count_note(ev, MidiEvent::Type::NoteOff, 0, 70) == 1,
+              "v43 d cuts & stops ONLY D1 (ch0 CC7=0 + note 70)");
+        check(cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
+                  cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 3,
+              "v43 d launches D2 (ch1 CC7=127 + CC12=3)");
+        check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
+              "v43 d ch2 CC8=64");
+        check(!any_ch(ev, 3) && !any_ch(ev, 4),
+              "v43 d ZERO MIDI events on ch3 (D3) and ch4 (D4)");
+        check(m.knob_value(3, 7) == d3_vol && m.knob_value(4, 7) == d4_vol,
+              "v43 d idle D3/D4 Vol knobs unchanged");
+    }
+
+    // e. 1P 2-Deck & 2P B2B isolation even when playing_mask = 0x0F.
+    {
+        // 1P 2-Deck
+        Mapper m2;
+        check(walk_to(m2, xboxdj::D2_HC1), "v43 e 2D walk to D2_HC1");
+        m2.set_playing_mask(0x0F);
+        GamepadInput g;
+        g.x = true;
+        run_col(m2, g, 1);
+        g.dpad_right = true;
+        auto ev2 = run_col(m2, g, 1);
+        check(cc_values(ev2, 0, 2).size() == 1 && cc_values(ev2, 0, 2).front() == 95 &&
+                  cc_values(ev2, 0, 3).size() == 1 && cc_values(ev2, 0, 3).front() == 95 &&
+                  cc_values(ev2, 0, 4).size() == 1 && cc_values(ev2, 0, 4).front() == 0 &&
+                  cc_values(ev2, 0, 7).empty() && !any_note(ev2, 70),
+              "v43 e 2D outgoing ch0 95/95/0, no Vol/stop");
+        check(cc_values(ev2, 1, 2).size() == 1 && cc_values(ev2, 1, 2).front() == 95 &&
+                  cc_values(ev2, 1, 3).size() == 1 && cc_values(ev2, 1, 3).front() == 95 &&
+                  cc_values(ev2, 1, 4).size() == 1 && cc_values(ev2, 1, 4).front() == 127 &&
+                  cc_values(ev2, 1, 5).size() == 1 && cc_values(ev2, 1, 5).front() == 64 &&
+                  cc_values(ev2, 1, 7).size() == 1 && cc_values(ev2, 1, 7).front() == 127 &&
+                  cc_values(ev2, 1, 12).size() == 1 && cc_values(ev2, 1, 12).front() == 1,
+              "v43 e 2D incoming ch1 95/95/127/64/127 + CC12=1");
+        check(!any_ch(ev2, 3) && !any_ch(ev2, 4),
+              "v43 e 2D ignores D3/D4 bits even when playing_mask=0x0F");
+
+        // 2P B2B P1 isolation (both X+M2 and X+Y)
+        Mapper p1(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Left);
+        p1.sync_crossfader(28.0, 28);
+        p1.set_playing_mask(0x0F);
+        g = GamepadInput{};
+        g.lb = true;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1);
+        check(walk_to(p1, xboxdj::D1_HC2), "v43 e 2P P1 walk to D3_HC2 slot");
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(p1, g, 1);
+        g.dpad_right = true;
+        auto ev_m2 = run_col(p1, g, 1);
+        check(cc_values(ev_m2, 0, 2).size() == 1 && cc_values(ev_m2, 0, 2).front() == 95 &&
+                  cc_values(ev_m2, 0, 3).size() == 1 && cc_values(ev_m2, 0, 3).front() == 95 &&
+                  cc_values(ev_m2, 0, 4).size() == 1 && cc_values(ev_m2, 0, 4).front() == 0 &&
+                  cc_values(ev_m2, 0, 7).empty() && !any_note(ev_m2, 70),
+              "v43 e 2P X+M2 outgoing ONLY D1 (ch0) 95/95/0");
+        check(cc_values(ev_m2, 3, 2).size() == 1 && cc_values(ev_m2, 3, 2).front() == 95 &&
+                  cc_values(ev_m2, 3, 3).size() == 1 && cc_values(ev_m2, 3, 3).front() == 95 &&
+                  cc_values(ev_m2, 3, 4).size() == 1 && cc_values(ev_m2, 3, 4).front() == 127 &&
+                  cc_values(ev_m2, 3, 5).size() == 1 && cc_values(ev_m2, 3, 5).front() == 64 &&
+                  cc_values(ev_m2, 3, 7).size() == 1 && cc_values(ev_m2, 3, 7).front() == 127 &&
+                  cc_values(ev_m2, 3, 12).size() == 1 && cc_values(ev_m2, 3, 12).front() == 2,
+              "v43 e 2P X+M2 incoming D3 (ch3) 95/95/127/64/127 + CC12=2");
+        check(!any_ch(ev_m2, 1) && !any_ch(ev_m2, 2) && !any_ch(ev_m2, 4),
+              "v43 e 2P X+M2 never touches P2 (ch1/ch4) or XF (ch2) even with playing_mask=0x0F");
+
+        g.dpad_right = false;
+        run_col(p1, g, 1);
+        g.x = false;
+        run_col(p1, g, 1);
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(p1, g, 1);
+        g.y = true;
+        auto ev_xy = run_col(p1, g, 1);
+        check(cc_values(ev_xy, 0, 7).size() == 1 && cc_values(ev_xy, 0, 7).front() == 0 &&
+                  count_note(ev_xy, MidiEvent::Type::NoteOn, 0, 70) == 1 &&
+                  count_note(ev_xy, MidiEvent::Type::NoteOff, 0, 70) == 1,
+              "v43 e 2P X+Y cuts ONLY D1 (ch0 CC7=0 + note 70)");
+        check(cc_values(ev_xy, 3, 7).size() == 1 && cc_values(ev_xy, 3, 7).front() == 127 &&
+                  cc_values(ev_xy, 3, 12).size() == 1 && cc_values(ev_xy, 3, 12).front() == 2,
+              "v43 e 2P X+Y launches D3 (ch3 CC7=127 + CC12=2)");
+        check(!any_ch(ev_xy, 1) && !any_ch(ev_xy, 2) && !any_ch(ev_xy, 4),
+              "v43 e 2P X+Y never touches P2 (ch1/ch4) or XF (ch2) even with playing_mask=0x0F");
+    }
+}
+
 int main() {
-    std::printf("Spatial Console v4.2 mapper tests\n");
+    std::printf("Spatial Console v4.3 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -3766,6 +4038,7 @@ int main() {
     test_v40_1p_4deck();
     test_v41_solo_cut();
     test_v42_eq_blend_drop();
+    test_v43_playing_mask_targeting();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

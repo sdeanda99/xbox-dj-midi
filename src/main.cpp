@@ -857,19 +857,25 @@ int run_monitor(xboxdj::MidiOut& midi, bool verbose,
         }
         if (sim_ptr != nullptr) sim_ptr->drain();
         {
-            bool fb_4d = false;
-            if (midi.poll_four_deck_feedback(fb_4d) && four_deck_mode == FourDeckMode::Auto) {
-                live_mixxx_4deck_seen = true;
-                if (slots[0].mapper.four_deck() != fb_4d) {
-                    if (!two_player) emit_events(slots[0].mapper.release_all_holds());
-                    slots[0].mapper.set_four_deck(fb_4d);
-                    const char* msg = fb_4d ? "MODE: 1P 4-DECK (Mixxx live)"
-                                            : "MODE: 1P 2-DECK (Mixxx live)";
-                    log.push(msg);
-                    if (verbose) {
-                        std::printf("%s\n", msg);
-                        std::fflush(stdout);
+            xboxdj::MixxxFeedback fb;
+            if (midi.poll_mixxx_feedback(fb)) {
+                if (fb.has_four_deck && four_deck_mode == FourDeckMode::Auto) {
+                    live_mixxx_4deck_seen = true;
+                    if (slots[0].mapper.four_deck() != fb.four_deck) {
+                        if (!two_player) emit_events(slots[0].mapper.release_all_holds());
+                        slots[0].mapper.set_four_deck(fb.four_deck);
+                        const char* msg = fb.four_deck ? "MODE: 1P 4-DECK (Mixxx live)"
+                                                       : "MODE: 1P 2-DECK (Mixxx live)";
+                        log.push(msg);
+                        if (verbose) {
+                            std::printf("%s\n", msg);
+                            std::fflush(stdout);
+                        }
                     }
+                }
+                if (fb.has_playing_mask) {
+                    slots[0].mapper.set_playing_mask(fb.playing_mask);
+                    slots[1].mapper.set_playing_mask(fb.playing_mask);
                 }
             }
         }
