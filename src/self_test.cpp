@@ -1550,6 +1550,86 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 m4.knob_value(2, 8) == 64 && m4.active_deck() == 4,
             m4.last_event());
 
+        // 5b. v4.1 X+Y solo-cut on D3_HC3.
+        auto walk4 = [&](xboxdj::NodeId target) -> bool {
+            for (int guard = 0; guard < 200 && m4.focused() != target; ++guard) {
+                std::unordered_set<xboxdj::NodeId> seen{m4.focused()};
+                struct QItem { xboxdj::NodeId node; int axis; int sign; };
+                std::queue<QItem> q;
+                const int dirs[4][2] = {{1, 1}, {1, -1}, {2, 1}, {2, -1}};
+                for (const auto& d : dirs) {
+                    const xboxdj::NodeId nxt = m4.neighbor(m4.focused(), d[0], d[1]);
+                    if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second)
+                        q.push({nxt, d[0], d[1]});
+                }
+                bool found = false;
+                int step_axis = 0, step_sign = 0;
+                while (!q.empty()) {
+                    const QItem cur = q.front();
+                    q.pop();
+                    if (cur.node == target) {
+                        step_axis = cur.axis;
+                        step_sign = cur.sign;
+                        found = true;
+                        break;
+                    }
+                    for (const auto& d : dirs) {
+                        const xboxdj::NodeId nxt = m4.neighbor(cur.node, d[0], d[1]);
+                        if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second)
+                            q.push({nxt, cur.axis, cur.sign});
+                    }
+                }
+                if (!found) return false;
+                nav4(step_axis == 1 ? static_cast<float>(step_sign) : 0.0f,
+                     step_axis == 2 ? static_cast<float>(step_sign) : 0.0f);
+            }
+            return m4.focused() == target;
+        };
+        const bool walked_hc3 = walk4(xboxdj::D3_HC3);
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run4(g, 1);
+        g.y = true;
+        run4(g, 1);
+        g.y = false;
+        run4(g, 1);
+        g.x = false;
+        run4(g, 1);
+        idle4(1);
+        auto w_solo = win4(mark);
+        auto has_cc_val = [](const std::vector<xboxdj::MidiEvent>& w, int ch, int cc, int val) {
+            for (const auto& e : w)
+                if (e.type == xboxdj::MidiEvent::Type::ControlChange && e.channel == ch &&
+                    e.data1 == cc && e.data2 == val)
+                    return true;
+            return false;
+        };
+        bool no_load44 = true;
+        bool no_sync38 = true;
+        for (const auto& e : w_solo) {
+            if ((e.type == xboxdj::MidiEvent::Type::NoteOn ||
+                 e.type == xboxdj::MidiEvent::Type::NoteOff) &&
+                e.data1 == 44)
+                no_load44 = false;
+            if ((e.type == xboxdj::MidiEvent::Type::NoteOn ||
+                 e.type == xboxdj::MidiEvent::Type::NoteOff) &&
+                e.data1 == 38)
+                no_sync38 = false;
+        }
+        add("P14 v4.1 X+Y solo-cut D3_HC3", "ch0/1/4 note 70, ch3 CC12=3, no load",
+            walked_hc3 &&
+                count_note(w_solo, xboxdj::MidiEvent::Type::NoteOn, 0, 70) == 1 &&
+                count_note(w_solo, xboxdj::MidiEvent::Type::NoteOn, 1, 70) == 1 &&
+                count_note(w_solo, xboxdj::MidiEvent::Type::NoteOn, 4, 70) == 1 &&
+                has_cc_val(w_solo, 3, 12, 3) &&
+                has_cc_val(w_solo, 2, 8, 64) &&
+                m4.knob_value(3, 7) == 100 &&
+                m4.focused() == xboxdj::D3_HC3 &&
+                m4.last_event() == "SOLO->D3 HC3" &&
+                no_load44 && no_sync38,
+            m4.last_event());
+
         // 6. Validate all P14 MIDI bytes & zero stuck NoteOns + ALSA delivery.
         bool valid_midi = true;
         std::unordered_set<int> open_notes;

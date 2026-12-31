@@ -6,7 +6,8 @@
 // knob turner (relative CC 10 tempo/rate lever on Deck 1..4);
 // A activates focused button; B = Loop on the active deck;
 // X = tap Load / hold + Left Stick Up/Down = loop double/halve;
-// Hold X + B = Drop Cut Play paired deck / Hold X + A = Drop Cut HC1 + Play;
+// Hold X + B = Drop Cut Play paired deck / Hold X + A = Drop Cut HC1 + Play /
+// Hold X + Y = Solo Clean-Cut into focused deck / hotcue (stops all other decks);
 // Y = Sync + jump cursor to the active deck's Sync node;
 // D-Pad Left/Right, L3, Back = instant zone jumps;
 // Start opens the 3-stage library browser (Tracks -> Sidebar/Deck Pick);
@@ -264,6 +265,7 @@ void end_scratch(std::vector<MidiEvent>& out);
 void apply_circular_scratch(const GamepadInput& in, int ovr, std::vector<MidiEvent>& out);
 void ultimate_reset(std::vector<MidiEvent>& out);
 void drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1);
+void solo_cut_focused(std::vector<MidiEvent>& out);
 void quick_r3(std::vector<MidiEvent>& out);
 void enter_library(std::vector<MidiEvent>& out);
 void emit_library_step(std::vector<MidiEvent>& out, int axis, int sign);

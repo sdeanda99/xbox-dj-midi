@@ -3254,8 +3254,267 @@ static void test_v40_1p_4deck() {
     }
 }
 
+// v4.1: Hold X + Y solo clean-cut into the focused deck or focused hotcue (HC1..HC8).
+static void test_v41_solo_cut() {
+    auto bfs_hop_4d = [](const Mapper& m, NodeId from, NodeId target) -> std::optional<Hop> {
+        if (from == target) return std::nullopt;
+        std::unordered_set<NodeId> seen{from};
+        struct QItem { NodeId node; NodeId first; int axis; int sign; };
+        std::queue<QItem> q;
+        const int dirs[4][2] = {{1, 1}, {1, -1}, {2, 1}, {2, -1}};
+        for (const auto& d : dirs) {
+            const NodeId nxt = m.neighbor(from, d[0], d[1]);
+            if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second) {
+                q.push({nxt, nxt, d[0], d[1]});
+            }
+        }
+        while (!q.empty()) {
+            const QItem cur = q.front();
+            q.pop();
+            if (cur.node == target) {
+                return Hop{cur.first,
+                           cur.axis == 1 ? static_cast<float>(cur.sign) : 0.0f,
+                           cur.axis == 2 ? static_cast<float>(cur.sign) : 0.0f};
+            }
+            for (const auto& d : dirs) {
+                const NodeId nxt = m.neighbor(cur.node, d[0], d[1]);
+                if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second) {
+                    q.push({nxt, cur.first, cur.axis, cur.sign});
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
+    auto walk_4d = [&](Mapper& m, NodeId target) -> bool {
+        for (int guard = 0; guard < 200 && m.focused() != target; ++guard) {
+            auto hop = bfs_hop_4d(m, m.focused(), target);
+            if (!hop) return false;
+            GamepadInput g;
+            g.leftx = hop->lx;
+            g.lefty = hop->ly;
+            feed(m, g, 1);
+            feed(m, GamepadInput{}, 1);
+            if (m.focused() != hop->next) return false;
+        }
+        return m.focused() == target;
+    };
+
+    auto any_note = [](const std::vector<MidiEvent>& evs, int note) {
+        for (const auto& e : evs)
+            if ((e.type == MidiEvent::Type::NoteOn || e.type == MidiEvent::Type::NoteOff) &&
+                e.data1 == note)
+                return true;
+        return false;
+    };
+
+    auto any_ch = [](const std::vector<MidiEvent>& evs, int ch) {
+        for (const auto& e : evs)
+            if (e.channel == ch) return true;
+        return false;
+    };
+
+    // a. 1P 4-Deck on hotcue (D3_HC3)
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        // Move XF off center and lower D3 Vol below 100 so cut/raise effects are observable.
+        GamepadInput g;
+        g.lt = 1.0f;
+        run_col(m, g, 4);
+        check(m.knob_value(2, 8) != 64, "v41 4D-a XF moved off center");
+        check(walk_4d(m, xboxdj::D3_VOL), "v41 4D-a walk to D3_VOL");
+        g = GamepadInput{};
+        g.righty = 1.0f;
+        run_col(m, g, 6);
+        check(m.knob_value(3, 7) < 100, "v41 4D-a D3 Vol lowered below 100");
+        check(walk_4d(m, xboxdj::D3_HC3), "v41 4D-a walk to D3_HC3");
+
+        g = GamepadInput{};
+        g.x = true;
+        auto ev_x = run_col(m, g, 1);
+        check(ev_x.empty(), "v41 4D-a X press is silent");
+        g.y = true;
+        auto ev_xy = run_col(m, g, 2); // frame 1 triggers solo cut; frame 2 held is silent
+
+        for (int ch : {0, 1, 4}) {
+            auto vols = cc_values(ev_xy, ch, 7);
+            check(vols.size() == 1 && vols.front() == 0 && m.knob_value(ch, 7) == 0,
+                  "v41 4D-a cuts Vol ch" + std::to_string(ch) + " to 0");
+            check(count_note(ev_xy, MidiEvent::Type::NoteOn, ch, 70) == 1 &&
+                      count_note(ev_xy, MidiEvent::Type::NoteOff, ch, 70) == 1,
+                  "v41 4D-a pulses note 70 on ch" + std::to_string(ch));
+        }
+        auto xfs = cc_values(ev_xy, 2, 8);
+        check(xfs.size() == 1 && xfs.front() == 64 && m.knob_value(2, 8) == 64,
+              "v41 4D-a centers Crossfader ch2 CC8 = 64");
+        auto d3v = cc_values(ev_xy, 3, 7);
+        check(d3v.size() == 1 && d3v.front() == 100 && m.knob_value(3, 7) == 100,
+              "v41 4D-a raises D3 Vol ch3 CC7 = 100");
+        auto cc12 = cc_values(ev_xy, 3, 12);
+        check(cc12.size() == 1 && cc12.front() == 3,
+              "v41 4D-a emits ch3 CC12 = 3");
+        check(m.focused() == xboxdj::D3_HC3 && m.active_deck() == 3,
+              "v41 4D-a keeps focus on D3_HC3");
+        check(m.last_event() == "SOLO->D3 HC3",
+              "v41 4D-a records SOLO->D3 HC3");
+        check(!any_note(ev_xy, 38), "v41 4D-a emits NO Sync (note 38)");
+
+        // Release Y then X: no Sync, no Track Load (note 44).
+        g.y = false;
+        auto ev_ry = run_col(m, g, 1);
+        g.x = false;
+        auto ev_rx = run_col(m, g, 1);
+        check(!any_note(ev_ry, 38) && !any_note(ev_ry, 44) &&
+                  !any_note(ev_rx, 38) && !any_note(ev_rx, 44),
+              "v41 4D-a releasing Y then X emits NO Sync and NO Track Load (note 44)");
+    }
+
+    // b. 1P 4-Deck on non-hotcue (D4_PLAY) + loud Vol preservation (> 100).
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        check(walk_4d(m, xboxdj::D4_VOL), "v41 4D-b walk to D4_VOL");
+        GamepadInput g;
+        g.righty = -1.0f;
+        run_col(m, g, 10);
+        const int loud_vol = m.knob_value(4, 7);
+        check(loud_vol >= 120, "v41 4D-b D4 Vol raised >= 120");
+        check(walk_4d(m, xboxdj::D4_PLAY), "v41 4D-b walk to D4_PLAY");
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(m, g, 1);
+        g.y = true;
+        auto ev_xy = run_col(m, g, 1);
+
+        for (int ch : {0, 1, 3}) {
+            auto vols = cc_values(ev_xy, ch, 7);
+            check(vols.size() == 1 && vols.front() == 0 && m.knob_value(ch, 7) == 0,
+                  "v41 4D-b cuts Vol ch" + std::to_string(ch) + " to 0");
+            check(count_note(ev_xy, MidiEvent::Type::NoteOn, ch, 70) == 1 &&
+                      count_note(ev_xy, MidiEvent::Type::NoteOff, ch, 70) == 1,
+                  "v41 4D-b pulses note 70 on ch" + std::to_string(ch));
+        }
+        auto d4v = cc_values(ev_xy, 4, 7);
+        check(d4v.size() == 1 && d4v.front() == loud_vol && d4v.front() >= 120 &&
+                  m.knob_value(4, 7) == loud_vol,
+              "v41 4D-b preserves loud D4 Vol >= 120");
+        auto cc12 = cc_values(ev_xy, 4, 12);
+        check(cc12.size() == 1 && cc12.front() == 0,
+              "v41 4D-b emits ch4 CC12 = 0");
+        check(m.last_event() == "SOLO->D4" && m.focused() == xboxdj::D4_PLAY &&
+                  !any_note(ev_xy, 38),
+              "v41 4D-b records SOLO->D4, keeps focus on D4_PLAY, no Sync");
+
+        g.y = false;
+        run_col(m, g, 1);
+        g.x = false;
+        auto ev_rx = run_col(m, g, 1);
+        check(!any_note(ev_rx, 44), "v41 4D-b X release emits NO Track Load (note 44)");
+    }
+
+    // c. 1P 2-Deck on hotcue (D2_HC6) & repeat emission.
+    {
+        Mapper m;
+        GamepadInput g;
+        g.rt = 1.0f;
+        run_col(m, g, 4);
+        check(walk_to(m, xboxdj::D2_VOL), "v41 2D-c walk to D2_VOL");
+        g = GamepadInput{};
+        g.righty = 1.0f;
+        run_col(m, g, 6);
+        check(m.knob_value(1, 7) < 100, "v41 2D-c D2 Vol lowered below 100");
+        check(walk_to(m, xboxdj::D2_HC6), "v41 2D-c walk to D2_HC6");
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(m, g, 1);
+        g.y = true;
+        auto ev1 = run_col(m, g, 1);
+
+        check(cc_values(ev1, 0, 7).size() == 1 && cc_values(ev1, 0, 7).front() == 0 &&
+                  count_note(ev1, MidiEvent::Type::NoteOn, 0, 70) == 1 &&
+                  count_note(ev1, MidiEvent::Type::NoteOff, 0, 70) == 1,
+              "v41 2D-c cuts D1 (ch0 CC7=0 + note 70)");
+        check(cc_values(ev1, 2, 8).size() == 1 && cc_values(ev1, 2, 8).front() == 64 &&
+                  cc_values(ev1, 1, 7).size() == 1 && cc_values(ev1, 1, 7).front() == 100 &&
+                  cc_values(ev1, 1, 12).size() == 1 && cc_values(ev1, 1, 12).front() == 6,
+              "v41 2D-c XF=64, D2 Vol=100, ch1 CC12=6");
+        check(!any_ch(ev1, 3) && !any_ch(ev1, 4), "v41 2D-c leaves ch3/ch4 untouched");
+        check(m.last_event() == "SOLO->D2 HC6" && m.focused() == xboxdj::D2_HC6 &&
+                  !any_note(ev1, 38),
+              "v41 2D-c records SOLO->D2 HC6, keeps focus on D2_HC6, no Sync");
+
+        g.y = false;
+        run_col(m, g, 1);
+        g.x = false;
+        auto rel1 = run_col(m, g, 1);
+        check(!any_note(rel1, 44), "v41 2D-c first release emits NO Track Load");
+
+        // Second X+Y press unconditionally emits ch1 CC12 = 6 again.
+        g = GamepadInput{};
+        g.x = true;
+        run_col(m, g, 1);
+        g.y = true;
+        auto ev2 = run_col(m, g, 1);
+        check(cc_values(ev2, 1, 12).size() == 1 && cc_values(ev2, 1, 12).front() == 6 &&
+                  cc_values(ev2, 0, 7).size() == 1 && cc_values(ev2, 0, 7).front() == 0 &&
+                  count_note(ev2, MidiEvent::Type::NoteOn, 0, 70) == 1 &&
+                  m.last_event() == "SOLO->D2 HC6",
+              "v41 2D-c second X+Y unconditionally emits ch1 CC12=6 again");
+        g.y = false;
+        run_col(m, g, 1);
+        g.x = false;
+        auto rel2 = run_col(m, g, 1);
+        check(!any_note(rel2, 44), "v41 2D-c second release emits NO Track Load");
+    }
+
+    // d. 2P B2B isolation: P1 (Left) on D3_HC2 (active_deck=3).
+    {
+        Mapper p1(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Left);
+        // Move shared XF off center to confirm solo cut leaves it untouched.
+        p1.sync_crossfader(28.0, 28);
+        // Tap LB to switch P1 to D3.
+        GamepadInput g;
+        g.lb = true;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1);
+        check(p1.active_deck() == 3, "v41 2P-d P1 switched to D3 via LB tap");
+
+        // Navigate on Left side to HC2 slot (D1_HC2 maps to D3_HC2 when active_deck=3).
+        check(walk_to(p1, xboxdj::D1_HC2), "v41 2P-d P1 walk to D3_HC2 slot");
+        check(p1.focused_id_str() == "D3_HC2" && p1.active_deck() == 3,
+              "v41 2P-d P1 focused on D3_HC2");
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(p1, g, 1);
+        g.y = true;
+        auto ev = run_col(p1, g, 1);
+
+        check(cc_values(ev, 0, 7).size() == 1 && cc_values(ev, 0, 7).front() == 0 &&
+                  count_note(ev, MidiEvent::Type::NoteOn, 0, 70) == 1 &&
+                  count_note(ev, MidiEvent::Type::NoteOff, 0, 70) == 1,
+              "v41 2P-d cuts ONLY D1 (ch0 CC7=0 + note 70)");
+        check(cc_values(ev, 3, 12).size() == 1 && cc_values(ev, 3, 12).front() == 2 &&
+                  cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 100,
+              "v41 2P-d emits ch3 CC12=2 and ch3 CC7=100");
+        check(cc_values(ev, 2, 8).empty() && p1.crossfader_sent() == 28,
+              "v41 2P-d leaves shared Crossfader (ch2 CC8) untouched");
+        check(!any_ch(ev, 1) && !any_ch(ev, 4),
+              "v41 2P-d leaves P2 channels ch1/ch4 completely untouched");
+        check(p1.last_event() == "SOLO->D3 HC2" && !any_note(ev, 38),
+              "v41 2P-d records SOLO->D3 HC2 and emits NO Sync");
+
+        g.y = false;
+        run_col(p1, g, 1);
+        g.x = false;
+        auto rel = run_col(p1, g, 1);
+        check(!any_note(rel, 44), "v41 2P-d release emits NO Track Load");
+    }
+}
+
 int main() {
-    std::printf("Spatial Console v4.0 mapper tests\n");
+    std::printf("Spatial Console v4.1 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -3277,6 +3536,7 @@ int main() {
     test_v39_2p_4deck();
     test_dual_eq_swap();
     test_v40_1p_4deck();
+    test_v41_solo_cut();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

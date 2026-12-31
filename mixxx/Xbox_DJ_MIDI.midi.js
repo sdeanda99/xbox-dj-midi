@@ -32,7 +32,9 @@
  *       same-side drop-cut notes 0x44/0x45 (D1<->D3, D2<->D4), 4-deck scratch.
  * v4.0: 1P 4-Deck mode arbitrary-pair drop-cut notes 0x46 (dropCutStopOut),
  *       0x47 (dropCutStartIn), 0x48 (dropCutStartInHC1) on all 4 decks.
- *       226 controls, 57 handlers.
+ * v4.1: Hold X+Y solo clean-cut CC 0x0C (soloCutToHotcue) on all 4 decks:
+ *       value 0 = play from playhead; value 1..8 = goto hotcue N + play.
+ *       230 controls, 58 handlers.
  *
  * Only real Mixxx 2.5 Controller Scripting APIs are used:
  * engine.getValue / engine.setValue / engine.setParameter / script.toggleControl
@@ -189,6 +191,19 @@ XboxDJ.dropCutStartInHC1 = function (channel, control, value, status, group) {
         }
         engine.setValue(group, "play", 1);
     }
+};
+
+XboxDJ.soloCutToHotcue = function (channel, control, value, status, group) {
+    // v4.1 Hold X+Y solo clean-cut into focused deck/hotcue:
+    // value 0 = play from current playhead; value 1..8 = goto hotcue N (if enabled) + play.
+    if (value >= 1 && value <= 8) {
+        var prefix = "hotcue_" + value + "_";
+        if (engine.getValue(group, prefix + "enabled")) {
+            engine.setValue(group, prefix + "goto", 1);
+            engine.setValue(group, prefix + "goto", 0);
+        }
+    }
+    engine.setValue(group, "play", 1);
 };
 
 XboxDJ.hotcue1 = function (channel, control, value, status, group) {

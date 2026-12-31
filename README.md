@@ -119,7 +119,7 @@ active deck):
 | **A** | Activate / hold the focused BTN: NoteOn on press; the NoteOff always replays on the originally pressed channel even if you mirror-jump mid-press. While A is holding Cue (note 37), M2 or B pulses cue-play latch (note 55) instead of jumping to Play or toggling the beatloop. |
 | **B** | Instant beatloop toggle on the active deck (running loop → reloop/exit). With Cue held, B is the cue-play latch (note 55) instead. In Library Mode, B steps back one level (Deck Pick → Tracks, Tracks → Sidebar, Sidebar → off) and a held B never starts a beatloop. |
 | **Y** | Instant sync toggle on the active deck, and jumps the cursor to that deck's Sync node. |
-| **X** | Tap (release): load-selected-track on the active deck. Hold: Left Stick up/down sizes the loop (double / halve, 380 ms initial, 160 ms repeat) — the cursor never moves while X is held, and no Load fires on release. **Hold X + B**: drop-cut play other deck (outgoing Vol → 0, incoming Vol → 100, Crossfader → 64, exit outgoing loop & stop, play incoming, focus incoming, note 66). **Hold X + A**: drop-cut HC1 + play other deck (same, jumping incoming HC1 first if set, note 67). |
+| **X** | Tap (release): load-selected-track on the active deck. Hold: Left Stick up/down sizes the loop (double / halve, 380 ms initial, 160 ms repeat) — the cursor never moves while X is held, and no Load fires on release. **Hold X + B**: drop-cut play other deck (outgoing Vol → 0, incoming Vol → 100, Crossfader → 64, exit outgoing loop & stop, play incoming, focus incoming, note 66). **Hold X + A**: drop-cut HC1 + play other deck (same, jumping incoming HC1 first if set, note 67). **Hold X + Y** (v4.1): solo clean-cut into the focused deck or focused hotcue (`HC1–HC8`) — cuts & stops all other decks in scope (all 3 others in 1P 4-deck, paired deck in 1P 2-deck, same-side deck in 2P B2B; emits Vol → 0 + note 70 on each), centers Crossfader in 1P mode, raises focused deck Vol to at least 100 (preserving `>100`), sends CC 12 (`0` = playhead, `1..8` = goto HC + play), and keeps the cursor on the focused node without triggering Load or Sync. |
 | **LB / RB** | Pure tap (release, unused): polar-opposite mirror jump. LB sends Deck 2 → its Deck 1 twin (and master → Vol D1); RB sends Deck 1 → its Deck 2 twin (and master → Vol D2). In Library Mode a pure tap switches the active deck and the deck-picker target (LB = 1, RB = 2) without moving the cursor. |
 | **LB or RB held** | Off-deck override. Exactly one bumper routes new button presses to that deck and does not move focus or the active deck: A = Cue (note 37), A+M2/B = cue-play (note 55), B = beatloop (note 46), Y = Sync (note 38, no jump), X = Load / loop size, M2 = Play (note 36), M1 = PFL (note 43), D-pad Up/Down/Back/Start = holdable hotcues 1–4 (notes 39–42). Spin either stick past radius 0.45 to scratch that deck (note 56, CC 11). Counter-clockwise is forward (CC 11 > 64); clockwise rewinds (CC 11 < 64). X hold takes priority and sizes the loop instead. Releasing the bumper ends the scratch and does not mirror. A pure tap (no button, no scratch) still mirror-jumps. |
 | **LB + RB + Right Stick** | Rapid opposite-direction dual swap (default `12×` rate via `dual_swap_mult`, full `0..127` range, ~3–4 frames full sweep). Focused on **HiEq / MidEq / LoEq** (CC 2/3/4) swaps that EQ band on both paired decks across the full `0..127` range; focused on anything else (including Filter) falls back to **Volume** (CC 7). Dominant axis drives both sides in exact opposite directions (`+rightx` raises right deck / lowers left; stick up raises active deck / lowers other; stick down lowers active deck / raises other). Freezes Left Stick navigation and X-loop sizing, suppresses mirror jumps on release. Works in 1P (`D1↔D2`) and 2P (`P1: D3↔D1`, `P2: D2↔D4`). HUD lights both matching boxes with a gold `VOL SWAP` / `HI EQ SWAP` / `MID EQ SWAP` / `LO EQ SWAP` banner. |
@@ -170,6 +170,19 @@ ch 3 = Master/Library, ch 4 = D3, ch 5 = D4).
   A to load, B to go back). Control highlights use distinct deck colors (D1
   cyan, D3 blue, D2 orange, D4 amber, Master purple) sourced from
   `~/.config/xbox-dj-midi/hud_layout_4deck.json`.
+
+### v4.1 — Solo Clean-Cut (`Hold X + Y`)
+
+Hover onto any queued deck (or directly onto a specific hotcue `HC1–HC8`, e.g.
+`D3_HC3`) and press **Hold X + Y** to cleanly cut and stop every other deck in
+this controller's domain (all 3 others in 1P 4-deck, the opposite deck in 1P
+2-deck, or only your own side's other deck in 2P B2B) via `Vol → 0` + note 70
+(`0x46`, exits active loops and stops playback), center the crossfader in 1P
+mode, raise the target deck's volume to at least `100` (keeping higher values),
+and launch via **CC 12 (`0x0C`, `XboxDJ.soloCutToHotcue`)** — `0` plays from
+the current playhead, `1..8` jumps to that hotcue if enabled and plays. The
+cursor stays put, and neither Track Load (`X` tap) nor Sync (`Y`) fires.
+Preset totals: **230 controls, 58 handlers** across all 4 decks.
 
 ## NoteOff hotcue/cue fix
 
@@ -234,7 +247,7 @@ dashboard (`--monitor`) remains available.
 
 | Channel | Notes | CCs |
 |---------|-------|-----|
-| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues 1–4*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start, 51–54 hotcue 1–4 clear, 55 cue-play, 56 scratch touch*, 57–60 hotcues 5–8*, 61–64 hotcue 5–8 clear, 65 sync off, 66 drop-cut play, 67 drop-cut HC1 | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate, 11 scratch |
+| Deck 1 (ch 1, `0x90`/`0x80`/`0xB0`) | 36 play, 37 cue*, 38 sync, 39–42 hotcues 1–4*, 43 PFL, 44 load, 46 loop, 48 loop double, 49 loop halve, 50 start, 51–54 hotcue 1–4 clear, 55 cue-play, 56 scratch touch*, 57–60 hotcues 5–8*, 61–64 hotcue 5–8 clear, 65 sync off, 66 drop-cut play, 67 drop-cut HC1, 70 drop-cut stop out | 1 gain, 2 high, 3 mid, 4 low, 5 filter, 7 volume, 10 rate, 11 scratch, 12 solo clean-cut (`0`=playhead, `1..8`=HC1–8) |
 | Deck 2 (ch 2, `0x91`/`0x81`/`0xB1`) | same as Deck 1 | same as Deck 1 |
 | Master / Library (ch 3, `0x92`/`0xB2`) | 44 lib up, 45 lib down, 46 focus prev, 47 focus next, 48 focus tracks, 49 focus sidebar, 50 enter, 51 move left, 52 move right | 1 main gain, 2 head gain, 4 balance, 5 head mix, 8 crossfader |
 

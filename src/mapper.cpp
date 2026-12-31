@@ -777,6 +777,69 @@ void Mapper::drop_cut(std::vector<MidiEvent>& out, bool use_hotcue1) {
     record_event((use_hotcue1 ? "DROP HC1 D" : "DROP->D") + std::to_string(to_deck));
 }
 
+void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
+    // Hold X + Y: cut & stop all other decks in this controller's domain,
+    // keep cursor right on focused_, and launch the focused deck (or focused HC1..HC8).
+    x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
+
+    int target_deck = active_deck_;
+    if (kNodes[focused_].deck != 0) {
+        target_deck = is_1p_4deck()
+                          ? kNodes[focused_].deck
+                          : (side_ == PlayerSide::Single ? kNodes[focused_].deck : active_deck_);
+    }
+    const int target_ch = deck_to_channel(target_deck);
+
+    const int slot = deck_slot_of(focused_);
+    const int hotcue = (slot >= 3 && slot <= 10) ? (slot - 2) : 0;
+
+    auto cut_outgoing = [&](int out_d) {
+        const int out_ch = deck_to_channel(out_d);
+        KnobState& ko = knobs_[knob_idx(out_ch, 7)];
+        ko.value = 0.0;
+        ko.sent = 0;
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                                 static_cast<std::uint8_t>(out_ch), 7, 0});
+        pulse_note(out, out_ch, 70);
+    };
+
+    if (is_1p_4deck()) {
+        for (int d = 1; d <= 4; ++d) {
+            if (d != target_deck) cut_outgoing(d);
+        }
+    } else {
+        cut_outgoing(other_deck(target_deck));
+    }
+
+    if (side_ == PlayerSide::Single) {
+        // Center Crossfader (ch 2, CC 8 -> 64) in 1P mode.
+        KnobState& kx = knobs_[knob_idx(2, 8)];
+        kx.value = 64.0;
+        kx.sent = 64;
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange, 2, 8, 64});
+    }
+
+    // Raise target deck volume to at least 100 (preserving >100 if already louder).
+    KnobState& kt = knobs_[knob_idx(target_ch, 7)];
+    const int target_vol = std::max(100, static_cast<int>(std::lround(kt.value)));
+    kt.value = static_cast<double>(target_vol);
+    kt.sent = target_vol;
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(target_ch), 7,
+                             static_cast<std::uint8_t>(target_vol)});
+
+    // Start target deck at the exact focused hotcue (1..8) or current playhead (0).
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(target_ch), 12,
+                             static_cast<std::uint8_t>(hotcue)});
+
+    if (hotcue > 0) {
+        record_event("SOLO->D" + std::to_string(target_deck) + " HC" + std::to_string(hotcue));
+    } else {
+        record_event("SOLO->D" + std::to_string(target_deck));
+    }
+}
+
 void Mapper::quick_r3(std::vector<MidiEvent>& out) {
     const Node& n = kNodes[focused_];
     const int ch = focused_channel();
@@ -1416,6 +1479,9 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
             mark_override_used(ovr);
             update_hold(hold_y_, true, deck_to_channel(ovr), 38, out);
         } else if (library_mode()) {
+            y_swallowed_ = true;
+        } else if (x_held_) {
+            solo_cut_focused(out);
             y_swallowed_ = true;
         } else {
             update_hold(hold_y_, true, deck_to_channel(active_deck_), 38, out);

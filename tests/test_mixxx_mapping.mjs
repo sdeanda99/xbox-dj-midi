@@ -55,7 +55,7 @@ for (const m of xml.matchAll(/<control>([\s\S]*?)<\/control>/g)) {
     });
 }
 
-check("226 <control> entries", controls.length === 226, `found ${controls.length}`);
+check("230 <control> entries", controls.length === 230, `found ${controls.length}`);
 check("every <key> starts with 'XboxDJ.'",
     controls.length > 0 && controls.every((c) => c.key?.startsWith("XboxDJ.")));
 check("every entry has group/numeric status+midino/script-binding",
@@ -66,14 +66,14 @@ check("every entry has group/numeric status+midino/script-binding",
 // Per deck: 17 press notes (incl. cue-play 0x37, syncOff 0x41, dropCut 0x42/0x43,
 // same-side dropCut 0x44/0x45, arbitrary-pair 4D dropCut 0x46/0x47/0x48)
 // + 8 hotcue-clear notes + 10 holdables x 2 statuses (cue, hotcue1..8, scratch touch)
-// + 8 CCs = 53.
-// Library: 9. Master: 5. 53*4 + 9 + 5 = 226.
+// + 9 CCs (incl. v4.1 soloCutToHotcue 0x0C) = 54.
+// Library: 9. Master: 5. 54*4 + 9 + 5 = 230.
 const deckRows = (g, sOn, sOff, sCc) => [
     ...["0x24", "0x26", "0x2B", "0x2C", "0x2E", "0x30", "0x31", "0x32", "0x37",
         "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48"].map((m) => [g, sOn, m]),
     ...["0x33", "0x34", "0x35", "0x36", "0x3D", "0x3E", "0x3F", "0x40"].map((m) => [g, sOn, m]),
     ...["0x25", "0x27", "0x28", "0x29", "0x2A", "0x38", "0x39", "0x3A", "0x3B", "0x3C"].flatMap((m) => [[g, sOn, m], [g, sOff, m]]),
-    ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B"].map((m) => [g, sCc, m]),
+    ...["0x01", "0x02", "0x03", "0x04", "0x05", "0x07", "0x0A", "0x0B", "0x0C"].map((m) => [g, sCc, m]),
 ];
 const EXPECTED = [
     ...deckRows("[Channel1]", "0x90", "0x80", "0xB0"),
@@ -90,7 +90,7 @@ const EXPECTED = [
 ].map(([g, s, m]) => `${g}|${parseInt(s, 16)}|${parseInt(m, 16)}`).sort();
 
 const actual = controls.map((c) => `${c.group}|${c.statusNum}|${c.midinoNum}`).sort();
-check("routing table matches v4.0 4-deck spec exactly (226 rows)",
+check("routing table matches v4.1 4-deck spec exactly (230 rows)",
     JSON.stringify(actual) === JSON.stringify(EXPECTED),
     JSON.stringify(actual) === JSON.stringify(EXPECTED) ? "" : `got ${actual.length} rows, mismatch`);
 
@@ -170,6 +170,7 @@ vm.runInContext(jsSrc, sandbox, { filename: "Xbox_DJ_MIDI.midi.js" });
 const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCutHotcue1",
     "dropCutSameSidePlay", "dropCutSameSideHotcue1",
     "dropCutStopOut", "dropCutStartIn", "dropCutStartInHC1",
+    "soloCutToHotcue",
     "hotcue1", "hotcue2", "hotcue3", "hotcue4",
     "hotcue5", "hotcue6", "hotcue7", "hotcue8",
     "hotcue1Clear", "hotcue2Clear", "hotcue3Clear", "hotcue4Clear",
@@ -180,7 +181,7 @@ const HANDLERS = ["playPause", "cue", "sync", "syncOff", "dropCutPlay", "dropCut
     "cuePlayLatch", "scratchTouch", "scratchTick", "libraryFocusPrev", "libraryFocusNext",
     "libraryFocusTracks", "libraryFocusSidebar", "libraryEnter",
     "libraryMoveLeft", "libraryMoveRight"];
-check("var XboxDJ defined with all 57 handlers",
+check("var XboxDJ defined with all 58 handlers",
     typeof sandbox.XboxDJ === "object" && sandbox.XboxDJ !== null
     && HANDLERS.every((h) => typeof sandbox.XboxDJ[h] === "function"));
 
@@ -484,6 +485,42 @@ for (const [name, ok] of FEATURES)
             && anyCall(F("setValue", grp, "hotcue_1_goto", (v) => v === 0))
             && anyCall(F("setValue", grp, "play", (v) => v === 1)));
     }
+}
+
+// ------------------------------------------- v4.1 soloCutToHotcue (0x0C) ---
+{
+    for (const [grp, ch] of [
+        ["[Channel1]", 0],
+        ["[Channel2]", 1],
+        ["[Channel3]", 3],
+        ["[Channel4]", 4],
+    ]) {
+        // value = 0 -> play = 1, no hotcue_*_goto
+        calls.length = 0;
+        dispatch({ status: 0xB0 | ch, data1: 0x0C, data2: 0 });
+        const noGoto0 = !calls.some((c) => c.fn === "setValue" && /^hotcue_\d+_goto$/.test(c.args[1]));
+        check(`v4.1 soloCutToHotcue (0x0C val=0) ${grp}`,
+            noGoto0 && anyCall(F("setValue", grp, "play", (v) => v === 1)));
+
+        // value = 3 (hotcue_3_enabled = 1) -> hotcue_3_goto pulse + play = 1
+        engineState.hotcue_3_enabled = 1;
+        calls.length = 0;
+        dispatch({ status: 0xB0 | ch, data1: 0x0C, data2: 3 });
+        check(`v4.1 soloCutToHotcue (0x0C val=3 enabled) ${grp}`,
+            anyCall(F("setValue", grp, "hotcue_3_goto", (v) => v === 1))
+            && anyCall(F("setValue", grp, "hotcue_3_goto", (v) => v === 0))
+            && anyCall(F("setValue", grp, "play", (v) => v === 1)));
+
+        // value = 6 (hotcue_6_enabled = 0) -> play = 1 without hotcue_6_goto
+        engineState.hotcue_6_enabled = 0;
+        calls.length = 0;
+        dispatch({ status: 0xB0 | ch, data1: 0x0C, data2: 6 });
+        const noGoto6 = !calls.some((c) => c.fn === "setValue" && c.args[1] === "hotcue_6_goto");
+        check(`v4.1 soloCutToHotcue (0x0C val=6 disabled) ${grp}`,
+            noGoto6 && anyCall(F("setValue", grp, "play", (v) => v === 1)));
+    }
+    delete engineState.hotcue_3_enabled;
+    delete engineState.hotcue_6_enabled;
 }
 
 // ------------------------------------------- live 4-deck feedback pass -----
