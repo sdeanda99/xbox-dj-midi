@@ -1617,17 +1617,64 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 e.data1 == 38)
                 no_sync38 = false;
         }
-        add("P14 v4.1 X+Y solo-cut D3_HC3", "ch0/1/4 note 70, ch3 CC12=3, no load",
+        add("P14 v4.1 X+Y solo-cut D3_HC3", "ch0/1/4 note 70, ch3 CC12=3, Vol=127",
             walked_hc3 &&
                 count_note(w_solo, xboxdj::MidiEvent::Type::NoteOn, 0, 70) == 1 &&
                 count_note(w_solo, xboxdj::MidiEvent::Type::NoteOn, 1, 70) == 1 &&
                 count_note(w_solo, xboxdj::MidiEvent::Type::NoteOn, 4, 70) == 1 &&
                 has_cc_val(w_solo, 3, 12, 3) &&
                 has_cc_val(w_solo, 2, 8, 64) &&
-                m4.knob_value(3, 7) == 100 &&
+                m4.knob_value(3, 7) == 127 &&
                 m4.focused() == xboxdj::D3_HC3 &&
                 m4.last_event() == "SOLO->D3 HC3" &&
                 no_load44 && no_sync38,
+            m4.last_event());
+
+        // 5c. v4.2 X+M2 eq-drop on D4_HC2.
+        const bool walked_d4_hc2 = walk4(xboxdj::D4_HC2);
+        mark = p14.size();
+        g = xboxdj::GamepadInput{};
+        g.x = true;
+        run4(g, 1);
+        g.dpad_right = true;
+        run4(g, 1);
+        g.dpad_right = false;
+        run4(g, 1);
+        g.x = false;
+        run4(g, 1);
+        idle4(1);
+        auto w_eqd = win4(mark);
+        bool eqd_no_load44 = true;
+        bool eqd_no_stop70 = true;
+        for (const auto& e : w_eqd) {
+            if ((e.type == xboxdj::MidiEvent::Type::NoteOn ||
+                 e.type == xboxdj::MidiEvent::Type::NoteOff) &&
+                e.data1 == 44)
+                eqd_no_load44 = false;
+            if ((e.type == xboxdj::MidiEvent::Type::NoteOn ||
+                 e.type == xboxdj::MidiEvent::Type::NoteOff) &&
+                e.data1 == 70)
+                eqd_no_stop70 = false;
+        }
+        bool eqd_out_ok = true;
+        for (int ch : {0, 1, 3}) {
+            if (!has_cc_val(w_eqd, ch, 2, 64) ||
+                !has_cc_val(w_eqd, ch, 3, 44) ||
+                !has_cc_val(w_eqd, ch, 4, 0))
+                eqd_out_ok = false;
+        }
+        add("P14 v4.2 X+M2 eq-drop D4_HC2", "out Lo=0/Mid=44/Hi=64, D4 Vol=127 CC12=2",
+            walked_d4_hc2 && eqd_out_ok && eqd_no_stop70 && eqd_no_load44 &&
+                has_cc_val(w_eqd, 2, 8, 64) &&
+                has_cc_val(w_eqd, 4, 2, 64) &&
+                has_cc_val(w_eqd, 4, 3, 64) &&
+                has_cc_val(w_eqd, 4, 4, 64) &&
+                has_cc_val(w_eqd, 4, 5, 64) &&
+                has_cc_val(w_eqd, 4, 7, 127) &&
+                has_cc_val(w_eqd, 4, 12, 2) &&
+                m4.knob_value(4, 7) == 127 &&
+                m4.focused() == xboxdj::D4_HC2 &&
+                m4.last_event() == "EQ DROP->D4 HC2",
             m4.last_event());
 
         // 6. Validate all P14 MIDI bytes & zero stuck NoteOns + ALSA delivery.

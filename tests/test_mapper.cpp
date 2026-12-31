@@ -3325,8 +3325,8 @@ static void test_v41_solo_cut() {
         check(walk_4d(m, xboxdj::D3_VOL), "v41 4D-a walk to D3_VOL");
         g = GamepadInput{};
         g.righty = 1.0f;
-        run_col(m, g, 6);
-        check(m.knob_value(3, 7) < 100, "v41 4D-a D3 Vol lowered below 100");
+        run_col(m, g, 16);
+        check(m.knob_value(3, 7) <= 50, "v41 4D-a D3 Vol lowered <= 50");
         check(walk_4d(m, xboxdj::D3_HC3), "v41 4D-a walk to D3_HC3");
 
         g = GamepadInput{};
@@ -3348,8 +3348,8 @@ static void test_v41_solo_cut() {
         check(xfs.size() == 1 && xfs.front() == 64 && m.knob_value(2, 8) == 64,
               "v41 4D-a centers Crossfader ch2 CC8 = 64");
         auto d3v = cc_values(ev_xy, 3, 7);
-        check(d3v.size() == 1 && d3v.front() == 100 && m.knob_value(3, 7) == 100,
-              "v41 4D-a raises D3 Vol ch3 CC7 = 100");
+        check(d3v.size() == 1 && d3v.front() == 127 && m.knob_value(3, 7) == 127,
+              "v41 4D-a slams D3 Vol ch3 CC7 = 127");
         auto cc12 = cc_values(ev_xy, 3, 12);
         check(cc12.size() == 1 && cc12.front() == 3,
               "v41 4D-a emits ch3 CC12 = 3");
@@ -3369,15 +3369,15 @@ static void test_v41_solo_cut() {
               "v41 4D-a releasing Y then X emits NO Sync and NO Track Load (note 44)");
     }
 
-    // b. 1P 4-Deck on non-hotcue (D4_PLAY) + loud Vol preservation (> 100).
+    // b. 1P 4-Deck on non-hotcue (D4_PLAY) always slams Vol to 127.
     {
         Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
         check(walk_4d(m, xboxdj::D4_VOL), "v41 4D-b walk to D4_VOL");
         GamepadInput g;
         g.righty = -1.0f;
         run_col(m, g, 10);
-        const int loud_vol = m.knob_value(4, 7);
-        check(loud_vol >= 120, "v41 4D-b D4 Vol raised >= 120");
+        const int start_vol = m.knob_value(4, 7);
+        check(start_vol >= 120, "v41 4D-b D4 Vol raised >= 120");
         check(walk_4d(m, xboxdj::D4_PLAY), "v41 4D-b walk to D4_PLAY");
 
         g = GamepadInput{};
@@ -3395,9 +3395,8 @@ static void test_v41_solo_cut() {
                   "v41 4D-b pulses note 70 on ch" + std::to_string(ch));
         }
         auto d4v = cc_values(ev_xy, 4, 7);
-        check(d4v.size() == 1 && d4v.front() == loud_vol && d4v.front() >= 120 &&
-                  m.knob_value(4, 7) == loud_vol,
-              "v41 4D-b preserves loud D4 Vol >= 120");
+        check(d4v.size() == 1 && d4v.front() == 127 && m.knob_value(4, 7) == 127,
+              "v41 4D-b slams D4 Vol ch4 CC7 = 127");
         auto cc12 = cc_values(ev_xy, 4, 12);
         check(cc12.size() == 1 && cc12.front() == 0,
               "v41 4D-b emits ch4 CC12 = 0");
@@ -3436,9 +3435,9 @@ static void test_v41_solo_cut() {
                   count_note(ev1, MidiEvent::Type::NoteOff, 0, 70) == 1,
               "v41 2D-c cuts D1 (ch0 CC7=0 + note 70)");
         check(cc_values(ev1, 2, 8).size() == 1 && cc_values(ev1, 2, 8).front() == 64 &&
-                  cc_values(ev1, 1, 7).size() == 1 && cc_values(ev1, 1, 7).front() == 100 &&
+                  cc_values(ev1, 1, 7).size() == 1 && cc_values(ev1, 1, 7).front() == 127 &&
                   cc_values(ev1, 1, 12).size() == 1 && cc_values(ev1, 1, 12).front() == 6,
-              "v41 2D-c XF=64, D2 Vol=100, ch1 CC12=6");
+              "v41 2D-c XF=64, D2 Vol=127, ch1 CC12=6");
         check(!any_ch(ev1, 3) && !any_ch(ev1, 4), "v41 2D-c leaves ch3/ch4 untouched");
         check(m.last_event() == "SOLO->D2 HC6" && m.focused() == xboxdj::D2_HC6 &&
                   !any_note(ev1, 38),
@@ -3496,8 +3495,8 @@ static void test_v41_solo_cut() {
                   count_note(ev, MidiEvent::Type::NoteOff, 0, 70) == 1,
               "v41 2P-d cuts ONLY D1 (ch0 CC7=0 + note 70)");
         check(cc_values(ev, 3, 12).size() == 1 && cc_values(ev, 3, 12).front() == 2 &&
-                  cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 100,
-              "v41 2P-d emits ch3 CC12=2 and ch3 CC7=100");
+                  cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 127,
+              "v41 2P-d emits ch3 CC12=2 and ch3 CC7=127");
         check(cc_values(ev, 2, 8).empty() && p1.crossfader_sent() == 28,
               "v41 2P-d leaves shared Crossfader (ch2 CC8) untouched");
         check(!any_ch(ev, 1) && !any_ch(ev, 4),
@@ -3513,8 +3512,237 @@ static void test_v41_solo_cut() {
     }
 }
 
+// v4.2: Hold X + M2 (dpad_right) automated EQ blend / bass-swap drop.
+static void test_v42_eq_blend_drop() {
+    auto bfs_hop_4d = [](const Mapper& m, NodeId from, NodeId target) -> std::optional<Hop> {
+        if (from == target) return std::nullopt;
+        std::unordered_set<NodeId> seen{from};
+        struct QItem { NodeId node; NodeId first; int axis; int sign; };
+        std::queue<QItem> q;
+        const int dirs[4][2] = {{1, 1}, {1, -1}, {2, 1}, {2, -1}};
+        for (const auto& d : dirs) {
+            const NodeId nxt = m.neighbor(from, d[0], d[1]);
+            if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second) {
+                q.push({nxt, nxt, d[0], d[1]});
+            }
+        }
+        while (!q.empty()) {
+            const QItem cur = q.front();
+            q.pop();
+            if (cur.node == target) {
+                return Hop{cur.first,
+                           cur.axis == 1 ? static_cast<float>(cur.sign) : 0.0f,
+                           cur.axis == 2 ? static_cast<float>(cur.sign) : 0.0f};
+            }
+            for (const auto& d : dirs) {
+                const NodeId nxt = m.neighbor(cur.node, d[0], d[1]);
+                if (nxt != xboxdj::kNodeNone && seen.insert(nxt).second) {
+                    q.push({nxt, cur.first, cur.axis, cur.sign});
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
+    auto walk_4d = [&](Mapper& m, NodeId target) -> bool {
+        for (int guard = 0; guard < 200 && m.focused() != target; ++guard) {
+            auto hop = bfs_hop_4d(m, m.focused(), target);
+            if (!hop) return false;
+            GamepadInput g;
+            g.leftx = hop->lx;
+            g.lefty = hop->ly;
+            feed(m, g, 1);
+            feed(m, GamepadInput{}, 1);
+            if (m.focused() != hop->next) return false;
+        }
+        return m.focused() == target;
+    };
+
+    auto any_note = [](const std::vector<MidiEvent>& evs, int note) {
+        for (const auto& e : evs)
+            if ((e.type == MidiEvent::Type::NoteOn || e.type == MidiEvent::Type::NoteOff) &&
+                e.data1 == note)
+                return true;
+        return false;
+    };
+
+    auto any_ch = [](const std::vector<MidiEvent>& evs, int ch) {
+        for (const auto& e : evs)
+            if (e.channel == ch) return true;
+        return false;
+    };
+
+    // a. 1P 4-Deck on D3_HC3
+    {
+        Mapper m(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Single, /*four_deck=*/true);
+        GamepadInput g;
+        g.lt = 1.0f;
+        run_col(m, g, 4);
+        check(m.knob_value(2, 8) != 64, "v42 4D-a XF moved off center");
+
+        // Tweak D3 knobs off neutral so incoming reset to 64/64/64/64/127 is verified.
+        check(walk_4d(m, xboxdj::D3_VOL), "v42 4D-a walk to D3_VOL");
+        g = GamepadInput{}; g.righty = 1.0f; run_col(m, g, 16);
+        check(m.knob_value(3, 7) <= 50, "v42 4D-a D3 Vol lowered <= 50");
+        check(walk_4d(m, xboxdj::D3_EQ_HIGH), "v42 4D-a walk to D3_EQ_HIGH");
+        g = GamepadInput{}; g.righty = -1.0f; run_col(m, g, 6);
+        check(walk_4d(m, xboxdj::D3_EQ_MID), "v42 4D-a walk to D3_EQ_MID");
+        g = GamepadInput{}; g.righty = 1.0f; run_col(m, g, 6);
+        check(walk_4d(m, xboxdj::D3_EQ_LOW), "v42 4D-a walk to D3_EQ_LOW");
+        g = GamepadInput{}; g.righty = 1.0f; run_col(m, g, 6);
+        check(walk_4d(m, xboxdj::D3_FILTER), "v42 4D-a walk to D3_FILTER");
+        g = GamepadInput{}; g.righty = -1.0f; run_col(m, g, 6);
+
+        // Remember outgoing volumes (all default 100, adjust D1 to 84 to verify preservation).
+        check(walk_4d(m, xboxdj::D1_VOL), "v42 4D-a walk to D1_VOL");
+        g = GamepadInput{}; g.righty = 1.0f; run_col(m, g, 5);
+        const int d1_vol = m.knob_value(0, 7);
+        const int d2_vol = m.knob_value(1, 7);
+        const int d4_vol = m.knob_value(4, 7);
+
+        check(walk_4d(m, xboxdj::D3_HC3), "v42 4D-a walk to D3_HC3");
+
+        g = GamepadInput{};
+        g.x = true;
+        auto ev_x = run_col(m, g, 1);
+        check(ev_x.empty(), "v42 4D-a X press is silent");
+        g.dpad_right = true;
+        auto ev_xm2 = run_col(m, g, 2); // frame 1 triggers EQ drop; frame 2 held is silent
+
+        for (int ch : {0, 1, 4}) {
+            auto hi = cc_values(ev_xm2, ch, 2);
+            auto mid = cc_values(ev_xm2, ch, 3);
+            auto lo = cc_values(ev_xm2, ch, 4);
+            check(hi.size() == 1 && hi.front() == 64 && m.knob_value(ch, 2) == 64,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Hi=64");
+            check(mid.size() == 1 && mid.front() == 44 && m.knob_value(ch, 3) == 44,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=44");
+            check(lo.size() == 1 && lo.front() == 0 && m.knob_value(ch, 4) == 0,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Lo=0");
+            check(cc_values(ev_xm2, ch, 7).empty(),
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Vol untouched");
+            check(count_note(ev_xm2, MidiEvent::Type::NoteOn, ch, 70) == 0 &&
+                      count_note(ev_xm2, MidiEvent::Type::NoteOff, ch, 70) == 0,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " NO stop note 70");
+        }
+        check(m.knob_value(0, 7) == d1_vol && m.knob_value(1, 7) == d2_vol &&
+                  m.knob_value(4, 7) == d4_vol,
+              "v42 4D-a outgoing Vol latches preserved");
+        check(cc_values(ev_xm2, 2, 8).size() == 1 && cc_values(ev_xm2, 2, 8).front() == 64 &&
+                  m.knob_value(2, 8) == 64,
+              "v42 4D-a centers Crossfader ch2 CC8 = 64");
+        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 64 &&
+                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 64 &&
+                  cc_values(ev_xm2, 3, 4).size() == 1 && cc_values(ev_xm2, 3, 4).front() == 64 &&
+                  cc_values(ev_xm2, 3, 5).size() == 1 && cc_values(ev_xm2, 3, 5).front() == 64 &&
+                  cc_values(ev_xm2, 3, 7).size() == 1 && cc_values(ev_xm2, 3, 7).front() == 127 &&
+                  m.knob_value(3, 7) == 127,
+              "v42 4D-a incoming D3 flat EQ/Filter=64, Vol=127");
+        check(cc_values(ev_xm2, 3, 12).size() == 1 && cc_values(ev_xm2, 3, 12).front() == 3,
+              "v42 4D-a emits ch3 CC12 = 3");
+        check(m.focused() == xboxdj::D3_HC3 && m.active_deck() == 3,
+              "v42 4D-a keeps focus on D3_HC3");
+        check(m.last_event() == "EQ DROP->D3 HC3",
+              "v42 4D-a records EQ DROP->D3 HC3");
+
+        g.dpad_right = false;
+        run_col(m, g, 1);
+        g.x = false;
+        auto ev_rx = run_col(m, g, 1);
+        check(!any_note(ev_rx, 44), "v42 4D-a releasing X emits NO Track Load (note 44)");
+    }
+
+    // b. 1P 2-Deck on D2_VOL (focus must NOT jump to D2_PLAY)
+    {
+        Mapper m;
+        GamepadInput g;
+        g.rt = 1.0f;
+        run_col(m, g, 4);
+        const int d1_vol = m.knob_value(0, 7);
+        check(walk_to(m, xboxdj::D2_VOL), "v42 2D-b walk to D2_VOL");
+        g = GamepadInput{}; g.righty = 1.0f; run_col(m, g, 6);
+        check(m.knob_value(1, 7) < 100, "v42 2D-b D2 Vol lowered");
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(m, g, 1);
+        g.dpad_right = true;
+        auto ev = run_col(m, g, 1);
+
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 64 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 44 &&
+                  cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
+                  cc_values(ev, 0, 7).empty() && m.knob_value(0, 7) == d1_vol &&
+                  !any_note(ev, 70),
+              "v42 2D-b outgoing D1 Hi=64 Mid=44 Lo=0, Vol untouched, no note 70");
+        check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
+              "v42 2D-b centers XF=64");
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 64 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 64 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 64 &&
+                  cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
+                  cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
+                  cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
+              "v42 2D-b incoming D2 flat EQ/Filter=64, Vol=127, ch1 CC12=0");
+        check(!any_ch(ev, 3) && !any_ch(ev, 4), "v42 2D-b leaves ch3/ch4 untouched");
+        check(m.focused() == xboxdj::D2_VOL && m.last_event() == "EQ DROP->D2",
+              "v42 2D-b keeps focus on D2_VOL (no PLAY jump) and records EQ DROP->D2");
+
+        g.dpad_right = false;
+        run_col(m, g, 1);
+        g.x = false;
+        auto ev_rx = run_col(m, g, 1);
+        check(!any_note(ev_rx, 44), "v42 2D-b releasing X emits NO Track Load");
+    }
+
+    // c. 2P B2B isolation: P1 on D3_HC4 cuts EQ only on D1 (ch 0)
+    {
+        Mapper p1(xboxdj::MapperConfig{}, xboxdj::PlayerSide::Left);
+        p1.sync_crossfader(28.0, 28);
+        GamepadInput g;
+        g.lb = true;
+        run_col(p1, g, 1);
+        run_col(p1, GamepadInput{}, 1);
+        check(p1.active_deck() == 3, "v42 2P-c P1 switched to D3 via LB tap");
+        check(walk_to(p1, xboxdj::D1_HC4), "v42 2P-c P1 walk to D3_HC4 slot");
+        check(p1.focused_id_str() == "D3_HC4" && p1.active_deck() == 3,
+              "v42 2P-c P1 focused on D3_HC4");
+
+        g = GamepadInput{};
+        g.x = true;
+        run_col(p1, g, 1);
+        g.dpad_right = true;
+        auto ev = run_col(p1, g, 1);
+
+        check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 64 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 44 &&
+                  cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
+                  cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
+              "v42 2P-c cuts EQ ONLY on D1 (ch0), Vol untouched, no note 70");
+        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 64 &&
+                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 64 &&
+                  cc_values(ev, 3, 4).size() == 1 && cc_values(ev, 3, 4).front() == 64 &&
+                  cc_values(ev, 3, 5).size() == 1 && cc_values(ev, 3, 5).front() == 64 &&
+                  cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 127 &&
+                  cc_values(ev, 3, 12).size() == 1 && cc_values(ev, 3, 12).front() == 4,
+              "v42 2P-c emits ch3 flat EQ/Filter=64, Vol=127, CC12=4");
+        check(cc_values(ev, 2, 8).empty() && p1.crossfader_sent() == 28,
+              "v42 2P-c leaves shared Crossfader untouched");
+        check(!any_ch(ev, 1) && !any_ch(ev, 4),
+              "v42 2P-c leaves P2 channels ch1/ch4 completely untouched");
+        check(p1.last_event() == "EQ DROP->D3 HC4" && p1.focused_id_str() == "D3_HC4",
+              "v42 2P-c records EQ DROP->D3 HC4 and keeps focus");
+
+        g.dpad_right = false;
+        run_col(p1, g, 1);
+        g.x = false;
+        auto rel = run_col(p1, g, 1);
+        check(!any_note(rel, 44), "v42 2P-c release emits NO Track Load");
+    }
+}
+
 int main() {
-    std::printf("Spatial Console v4.1 mapper tests\n");
+    std::printf("Spatial Console v4.2 mapper tests\n");
     test_initial_state();
     test_always_on_nav();
     test_nav_timing();
@@ -3537,6 +3765,7 @@ int main() {
     test_dual_eq_swap();
     test_v40_1p_4deck();
     test_v41_solo_cut();
+    test_v42_eq_blend_drop();
     test_dpad();
     test_lt_rt_crossfader();
     test_json_config();

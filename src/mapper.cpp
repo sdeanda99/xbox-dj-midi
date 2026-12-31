@@ -819,14 +819,12 @@ void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
         out.push_back(MidiEvent{MidiEvent::Type::ControlChange, 2, 8, 64});
     }
 
-    // Raise target deck volume to at least 100 (preserving >100 if already louder).
+    // Always raise target deck volume to max (127 = 100% fader).
     KnobState& kt = knobs_[knob_idx(target_ch, 7)];
-    const int target_vol = std::max(100, static_cast<int>(std::lround(kt.value)));
-    kt.value = static_cast<double>(target_vol);
-    kt.sent = target_vol;
+    kt.value = 127.0;
+    kt.sent = 127;
     out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
-                             static_cast<std::uint8_t>(target_ch), 7,
-                             static_cast<std::uint8_t>(target_vol)});
+                             static_cast<std::uint8_t>(target_ch), 7, 127});
 
     // Start target deck at the exact focused hotcue (1..8) or current playhead (0).
     out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
@@ -837,6 +835,73 @@ void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
         record_event("SOLO->D" + std::to_string(target_deck) + " HC" + std::to_string(hotcue));
     } else {
         record_event("SOLO->D" + std::to_string(target_deck));
+    }
+}
+
+void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
+    // Hold X + M2 (D-pad Right): automated EQ blend / bass-swap drop.
+    // Outgoing deck(s) keep playing/looping (Vol untouched, no stop note 70)
+    // with bass killed (Lo=0, Mid=44, Hi=64); incoming focused deck drops in
+    // flat EQ/neutral Filter at max volume (Vol=127) via CC 12 = hotcue/0.
+    x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
+
+    int target_deck = active_deck_;
+    if (kNodes[focused_].deck != 0) {
+        target_deck = is_1p_4deck()
+                          ? kNodes[focused_].deck
+                          : (side_ == PlayerSide::Single ? kNodes[focused_].deck : active_deck_);
+    }
+    const int target_ch = deck_to_channel(target_deck);
+
+    const int slot = deck_slot_of(focused_);
+    const int hotcue = (slot >= 3 && slot <= 10) ? (slot - 2) : 0;
+
+    auto force_cc = [&](int ch, int cc, int val) {
+        KnobState& k = knobs_[knob_idx(ch, cc)];
+        k.value = static_cast<double>(val);
+        k.sent = val;
+        out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                                 static_cast<std::uint8_t>(ch),
+                                 static_cast<std::uint8_t>(cc),
+                                 static_cast<std::uint8_t>(val)});
+    };
+
+    auto blend_outgoing = [&](int out_d) {
+        const int out_ch = deck_to_channel(out_d);
+        force_cc(out_ch, 2, 64); // High EQ: 0 dB unity
+        force_cc(out_ch, 3, 44); // Mid EQ: ~35% vocal/melody presence
+        force_cc(out_ch, 4, 0);  // Low EQ: complete bass kill
+    };
+
+    if (is_1p_4deck()) {
+        for (int d = 1; d <= 4; ++d) {
+            if (d != target_deck) blend_outgoing(d);
+        }
+    } else {
+        blend_outgoing(other_deck(target_deck));
+    }
+
+    if (side_ == PlayerSide::Single) {
+        // Center Crossfader (ch 2, CC 8 -> 64) in 1P mode.
+        force_cc(2, 8, 64);
+    }
+
+    // Incoming (focused) deck: full-spectrum flat EQ, neutral filter, max volume.
+    force_cc(target_ch, 2, 64);  // High EQ
+    force_cc(target_ch, 3, 64);  // Mid EQ
+    force_cc(target_ch, 4, 64);  // Low EQ
+    force_cc(target_ch, 5, 64);  // Filter
+    force_cc(target_ch, 7, 127); // Volume = 100% max fader
+
+    // Start target deck at the exact focused hotcue (1..8) or current playhead (0).
+    out.push_back(MidiEvent{MidiEvent::Type::ControlChange,
+                             static_cast<std::uint8_t>(target_ch), 12,
+                             static_cast<std::uint8_t>(hotcue)});
+
+    if (hotcue > 0) {
+        record_event("EQ DROP->D" + std::to_string(target_deck) + " HC" + std::to_string(hotcue));
+    } else {
+        record_event("EQ DROP->D" + std::to_string(target_deck));
     }
 }
 
@@ -1525,6 +1590,8 @@ std::vector<MidiEvent> Mapper::update(const GamepadInput& in, int dt_ms,
             } else {
                 library_deck_ = rb_deck();
             }
+        } else if (!library_mode() && x_held_) {
+            eq_blend_drop_focused(out);
         } else {
             set_focused(deck_node(D1_PLAY, D2_PLAY));
         }
