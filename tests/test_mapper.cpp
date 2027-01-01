@@ -3617,8 +3617,8 @@ static void test_v42_eq_blend_drop() {
             auto lo = cc_values(ev_xm2, ch, 4);
             check(hi.size() == 1 && hi.front() == 95 && m.knob_value(ch, 2) == 95,
                   "v42 4D-a outgoing ch" + std::to_string(ch) + " Hi=95");
-            check(mid.size() == 1 && mid.front() == 95 && m.knob_value(ch, 3) == 95,
-                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=95");
+            check(mid.size() == 1 && mid.front() == 64 && m.knob_value(ch, 3) == 64,
+                  "v42 4D-a outgoing ch" + std::to_string(ch) + " Mid=64");
             check(lo.size() == 1 && lo.front() == 0 && m.knob_value(ch, 4) == 0,
                   "v42 4D-a outgoing ch" + std::to_string(ch) + " Lo=0");
             check(cc_values(ev_xm2, ch, 7).empty(),
@@ -3633,13 +3633,13 @@ static void test_v42_eq_blend_drop() {
         check(cc_values(ev_xm2, 2, 8).size() == 1 && cc_values(ev_xm2, 2, 8).front() == 64 &&
                   m.knob_value(2, 8) == 64,
               "v42 4D-a centers Crossfader ch2 CC8 = 64");
-        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 95 &&
-                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 95 &&
-                  cc_values(ev_xm2, 3, 4).size() == 1 && cc_values(ev_xm2, 3, 4).front() == 127 &&
+        check(cc_values(ev_xm2, 3, 2).size() == 1 && cc_values(ev_xm2, 3, 2).front() == 44 &&
+                  cc_values(ev_xm2, 3, 3).size() == 1 && cc_values(ev_xm2, 3, 3).front() == 89 &&
+                  cc_values(ev_xm2, 3, 4).size() == 1 && cc_values(ev_xm2, 3, 4).front() == 95 &&
                   cc_values(ev_xm2, 3, 5).size() == 1 && cc_values(ev_xm2, 3, 5).front() == 64 &&
                   cc_values(ev_xm2, 3, 7).size() == 1 && cc_values(ev_xm2, 3, 7).front() == 127 &&
                   m.knob_value(3, 7) == 127,
-              "v42 4D-a incoming D3 Hi=95 Mid=95 Lo=127, Filter=64, Vol=127");
+              "v42 4D-a incoming D3 Hi=44 Mid=89 Lo=95, Filter=64, Vol=127");
         check(cc_values(ev_xm2, 3, 12).size() == 1 && cc_values(ev_xm2, 3, 12).front() == 3,
               "v42 4D-a emits ch3 CC12 = 3");
         check(m.focused() == xboxdj::D3_HC3 && m.active_deck() == 3,
@@ -3672,20 +3672,20 @@ static void test_v42_eq_blend_drop() {
         auto ev = run_col(m, g, 1);
 
         check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 64 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && m.knob_value(0, 7) == d1_vol &&
                   !any_note(ev, 70),
-              "v42 2D-b outgoing D1 Hi=95 Mid=95 Lo=0, Vol untouched, no note 70");
+              "v42 2D-b outgoing D1 Hi=95 Mid=64 Lo=0, Vol untouched, no note 70");
         check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
               "v42 2D-b centers XF=64");
-        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
-                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
-                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 44 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 89 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 95 &&
                   cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
                   cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
                   cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
-              "v42 2D-b incoming D2 Hi=95 Mid=95 Lo=127, Filter=64, Vol=127, ch1 CC12=0");
+              "v42 2D-b incoming D2 Hi=44 Mid=89 Lo=95, Filter=64, Vol=127, ch1 CC12=0");
         check(!any_ch(ev, 3) && !any_ch(ev, 4), "v42 2D-b leaves ch3/ch4 untouched");
         check(m.focused() == xboxdj::D2_VOL && m.last_event() == "EQ DROP->D2",
               "v42 2D-b keeps focus on D2_VOL (no PLAY jump) and records EQ DROP->D2");
@@ -3717,17 +3717,17 @@ static void test_v42_eq_blend_drop() {
         auto ev = run_col(p1, g, 1);
 
         check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 64 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
-              "v42 2P-c cuts EQ ONLY on D1 (ch0, 95/95/0), Vol untouched, no note 70");
-        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 95 &&
-                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 95 &&
-                  cc_values(ev, 3, 4).size() == 1 && cc_values(ev, 3, 4).front() == 127 &&
+              "v42 2P-c cuts EQ ONLY on D1 (ch0, 95/64/0), Vol untouched, no note 70");
+        check(cc_values(ev, 3, 2).size() == 1 && cc_values(ev, 3, 2).front() == 44 &&
+                  cc_values(ev, 3, 3).size() == 1 && cc_values(ev, 3, 3).front() == 89 &&
+                  cc_values(ev, 3, 4).size() == 1 && cc_values(ev, 3, 4).front() == 95 &&
                   cc_values(ev, 3, 5).size() == 1 && cc_values(ev, 3, 5).front() == 64 &&
                   cc_values(ev, 3, 7).size() == 1 && cc_values(ev, 3, 7).front() == 127 &&
                   cc_values(ev, 3, 12).size() == 1 && cc_values(ev, 3, 12).front() == 4,
-              "v42 2P-c emits ch3 Hi=95 Mid=95 Lo=127, Filter=64, Vol=127, CC12=4");
+              "v42 2P-c emits ch3 Hi=44 Mid=89 Lo=95, Filter=64, Vol=127, CC12=4");
         check(cc_values(ev, 2, 8).empty() && p1.crossfader_sent() == 28,
               "v42 2P-c leaves shared Crossfader untouched");
         check(!any_ch(ev, 1) && !any_ch(ev, 4),
@@ -3817,17 +3817,17 @@ static void test_v43_playing_mask_targeting() {
         auto ev = run_col(m, g, 1);
 
         check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 64 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
-              "v43 a ch0 (D1) gets Hi=95 Mid=95 Lo=0, no Vol/stop");
-        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
-                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
-                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+              "v43 a ch0 (D1) gets Hi=95 Mid=64 Lo=0, no Vol/stop");
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 44 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 89 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 95 &&
                   cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
                   cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
                   cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 3,
-              "v43 a ch1 (D2) gets 95/95/127/64/127 + CC12=3");
+              "v43 a ch1 (D2) gets 44/89/95/64/127 + CC12=3");
         check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
               "v43 a ch2 CC8=64");
         check(!any_ch(ev, 3) && !any_ch(ev, 4),
@@ -3850,18 +3850,18 @@ static void test_v43_playing_mask_targeting() {
 
         for (int ch : {0, 3}) {
             check(cc_values(ev, ch, 2).size() == 1 && cc_values(ev, ch, 2).front() == 95 &&
-                      cc_values(ev, ch, 3).size() == 1 && cc_values(ev, ch, 3).front() == 95 &&
+                      cc_values(ev, ch, 3).size() == 1 && cc_values(ev, ch, 3).front() == 64 &&
                       cc_values(ev, ch, 4).size() == 1 && cc_values(ev, ch, 4).front() == 0 &&
                       cc_values(ev, ch, 7).empty() && !any_note(ev, 70),
-                  "v43 b ch" + std::to_string(ch) + " gets Hi=95 Mid=95 Lo=0, no Vol/stop");
+                  "v43 b ch" + std::to_string(ch) + " gets Hi=95 Mid=64 Lo=0, no Vol/stop");
         }
-        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
-                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
-                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 44 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 89 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 95 &&
                   cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
                   cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
                   cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
-              "v43 b ch1 (D2) gets 95/95/127/64/127 + CC12=0");
+              "v43 b ch1 (D2) gets 44/89/95/64/127 + CC12=0");
         check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
               "v43 b ch2 CC8=64");
         check(!any_ch(ev, 4), "v43 b ZERO MIDI events on ch4 (D4)");
@@ -3886,17 +3886,17 @@ static void test_v43_playing_mask_targeting() {
         auto ev = run_col(m, g, 1);
 
         check(cc_values(ev, 0, 2).size() == 1 && cc_values(ev, 0, 2).front() == 95 &&
-                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 95 &&
+                  cc_values(ev, 0, 3).size() == 1 && cc_values(ev, 0, 3).front() == 64 &&
                   cc_values(ev, 0, 4).size() == 1 && cc_values(ev, 0, 4).front() == 0 &&
                   cc_values(ev, 0, 7).empty() && !any_note(ev, 70),
-              "v43 c fallback targets ONLY D1 (ch0) 95/95/0, no Vol/stop");
-        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 95 &&
-                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 95 &&
-                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 127 &&
+              "v43 c fallback targets ONLY D1 (ch0) 95/64/0, no Vol/stop");
+        check(cc_values(ev, 1, 2).size() == 1 && cc_values(ev, 1, 2).front() == 44 &&
+                  cc_values(ev, 1, 3).size() == 1 && cc_values(ev, 1, 3).front() == 89 &&
+                  cc_values(ev, 1, 4).size() == 1 && cc_values(ev, 1, 4).front() == 95 &&
                   cc_values(ev, 1, 5).size() == 1 && cc_values(ev, 1, 5).front() == 64 &&
                   cc_values(ev, 1, 7).size() == 1 && cc_values(ev, 1, 7).front() == 127 &&
                   cc_values(ev, 1, 12).size() == 1 && cc_values(ev, 1, 12).front() == 0,
-              "v43 c incoming D2 (ch1) gets 95/95/127/64/127 + CC12=0");
+              "v43 c incoming D2 (ch1) gets 44/89/95/64/127 + CC12=0");
         check(cc_values(ev, 2, 8).size() == 1 && cc_values(ev, 2, 8).front() == 64,
               "v43 c ch2 CC8=64");
         check(!any_ch(ev, 3) && !any_ch(ev, 4),
@@ -3947,17 +3947,17 @@ static void test_v43_playing_mask_targeting() {
         g.dpad_right = true;
         auto ev2 = run_col(m2, g, 1);
         check(cc_values(ev2, 0, 2).size() == 1 && cc_values(ev2, 0, 2).front() == 95 &&
-                  cc_values(ev2, 0, 3).size() == 1 && cc_values(ev2, 0, 3).front() == 95 &&
+                  cc_values(ev2, 0, 3).size() == 1 && cc_values(ev2, 0, 3).front() == 64 &&
                   cc_values(ev2, 0, 4).size() == 1 && cc_values(ev2, 0, 4).front() == 0 &&
                   cc_values(ev2, 0, 7).empty() && !any_note(ev2, 70),
-              "v43 e 2D outgoing ch0 95/95/0, no Vol/stop");
-        check(cc_values(ev2, 1, 2).size() == 1 && cc_values(ev2, 1, 2).front() == 95 &&
-                  cc_values(ev2, 1, 3).size() == 1 && cc_values(ev2, 1, 3).front() == 95 &&
-                  cc_values(ev2, 1, 4).size() == 1 && cc_values(ev2, 1, 4).front() == 127 &&
+              "v43 e 2D outgoing ch0 95/64/0, no Vol/stop");
+        check(cc_values(ev2, 1, 2).size() == 1 && cc_values(ev2, 1, 2).front() == 44 &&
+                  cc_values(ev2, 1, 3).size() == 1 && cc_values(ev2, 1, 3).front() == 89 &&
+                  cc_values(ev2, 1, 4).size() == 1 && cc_values(ev2, 1, 4).front() == 95 &&
                   cc_values(ev2, 1, 5).size() == 1 && cc_values(ev2, 1, 5).front() == 64 &&
                   cc_values(ev2, 1, 7).size() == 1 && cc_values(ev2, 1, 7).front() == 127 &&
                   cc_values(ev2, 1, 12).size() == 1 && cc_values(ev2, 1, 12).front() == 1,
-              "v43 e 2D incoming ch1 95/95/127/64/127 + CC12=1");
+              "v43 e 2D incoming ch1 44/89/95/64/127 + CC12=1");
         check(!any_ch(ev2, 3) && !any_ch(ev2, 4),
               "v43 e 2D ignores D3/D4 bits even when playing_mask=0x0F");
 
@@ -3977,17 +3977,17 @@ static void test_v43_playing_mask_targeting() {
         g.dpad_right = true;
         auto ev_m2 = run_col(p1, g, 1);
         check(cc_values(ev_m2, 0, 2).size() == 1 && cc_values(ev_m2, 0, 2).front() == 95 &&
-                  cc_values(ev_m2, 0, 3).size() == 1 && cc_values(ev_m2, 0, 3).front() == 95 &&
+                  cc_values(ev_m2, 0, 3).size() == 1 && cc_values(ev_m2, 0, 3).front() == 64 &&
                   cc_values(ev_m2, 0, 4).size() == 1 && cc_values(ev_m2, 0, 4).front() == 0 &&
                   cc_values(ev_m2, 0, 7).empty() && !any_note(ev_m2, 70),
-              "v43 e 2P X+M2 outgoing ONLY D1 (ch0) 95/95/0");
-        check(cc_values(ev_m2, 3, 2).size() == 1 && cc_values(ev_m2, 3, 2).front() == 95 &&
-                  cc_values(ev_m2, 3, 3).size() == 1 && cc_values(ev_m2, 3, 3).front() == 95 &&
-                  cc_values(ev_m2, 3, 4).size() == 1 && cc_values(ev_m2, 3, 4).front() == 127 &&
+              "v43 e 2P X+M2 outgoing ONLY D1 (ch0) 95/64/0");
+        check(cc_values(ev_m2, 3, 2).size() == 1 && cc_values(ev_m2, 3, 2).front() == 44 &&
+                  cc_values(ev_m2, 3, 3).size() == 1 && cc_values(ev_m2, 3, 3).front() == 89 &&
+                  cc_values(ev_m2, 3, 4).size() == 1 && cc_values(ev_m2, 3, 4).front() == 95 &&
                   cc_values(ev_m2, 3, 5).size() == 1 && cc_values(ev_m2, 3, 5).front() == 64 &&
                   cc_values(ev_m2, 3, 7).size() == 1 && cc_values(ev_m2, 3, 7).front() == 127 &&
                   cc_values(ev_m2, 3, 12).size() == 1 && cc_values(ev_m2, 3, 12).front() == 2,
-              "v43 e 2P X+M2 incoming D3 (ch3) 95/95/127/64/127 + CC12=2");
+              "v43 e 2P X+M2 incoming D3 (ch3) 44/89/95/64/127 + CC12=2");
         check(!any_ch(ev_m2, 1) && !any_ch(ev_m2, 2) && !any_ch(ev_m2, 4),
               "v43 e 2P X+M2 never touches P2 (ch1/ch4) or XF (ch2) even with playing_mask=0x0F");
 

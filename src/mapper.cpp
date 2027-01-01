@@ -877,11 +877,12 @@ void Mapper::solo_cut_focused(std::vector<MidiEvent>& out) {
 }
 
 void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
-    // Hold X + M2 (D-pad Right): automated EQ blend / bass-swap drop.
+    // Hold X + M2 (D-pad Right): automated EQ blend / bass-swap drop (v4.5).
     // Outgoing deck(s) keep playing/looping (Vol untouched, no stop note 70)
-    // with bass killed (Hi=95, Mid=95, Lo=0); incoming focused deck drops in
-    // with balanced 75% Hi/Mid and full Low (Hi=95, Mid=95, Lo=127, Filter=64)
-    // at max volume (Vol=127) via CC 12 = hotcue/0.
+    // with bass killed, Mid equalized/flat, and High bumped to 75%
+    // (Hi=95, Mid=64, Lo=0); incoming focused deck drops in with tucked High
+    // (35%), 70% Mid, 75% Low, and neutral Filter (Hi=44, Mid=89, Lo=95,
+    // Filter=64) at max volume (Vol=127) via CC 12 = hotcue/0.
     x_used_for_loop_ = true; // prevent Track Load (note 44) on X release
 
     int target_deck = active_deck_;
@@ -908,7 +909,7 @@ void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
     auto blend_outgoing = [&](int out_d) {
         const int out_ch = deck_to_channel(out_d);
         force_cc(out_ch, 2, 95); // High EQ: 75%
-        force_cc(out_ch, 3, 95); // Mid EQ: 75%
+        force_cc(out_ch, 3, 64); // Mid EQ: 50% (equalized / flat)
         force_cc(out_ch, 4, 0);  // Low EQ: complete bass kill
     };
 
@@ -921,10 +922,10 @@ void Mapper::eq_blend_drop_focused(std::vector<MidiEvent>& out) {
         force_cc(2, 8, 64);
     }
 
-    // Incoming (focused) deck: 75% Hi/Mid, max Low, neutral filter, max volume.
-    force_cc(target_ch, 2, 95);  // High EQ: 75%
-    force_cc(target_ch, 3, 95);  // Mid EQ: 75%
-    force_cc(target_ch, 4, 127); // Low EQ: max
+    // Incoming (focused) deck: 35% High, 70% Mid, 75% Low, neutral filter, max volume.
+    force_cc(target_ch, 2, 44);  // High EQ: ~35%
+    force_cc(target_ch, 3, 89);  // Mid EQ: 70%
+    force_cc(target_ch, 4, 95);  // Low EQ: 75%
     force_cc(target_ch, 5, 64);  // Filter: neutral flat
     force_cc(target_ch, 7, 127); // Volume = 100% max fader
 

@@ -1672,15 +1672,15 @@ int run_self_test(int delay_ms, int wait_subscriber_ms) {
                 eqd_idle_untouched = false;
         }
         const bool eqd_out_ok = has_cc_val(w_eqd, 3, 2, 95) &&
-                                has_cc_val(w_eqd, 3, 3, 95) &&
+                                has_cc_val(w_eqd, 3, 3, 64) &&
                                 has_cc_val(w_eqd, 3, 4, 0) &&
                                 !has_cc(w_eqd, 3, 7);
-        add("P14 v4.2 X+M2 eq-drop D4_HC2", "D3 95/95/0 (D1/D2 untouched), D4 95/95/127/64/127 CC12=2",
+        add("P14 v4.5 X+M2 eq-drop D4_HC2", "D3 95/64/0 (D1/D2 untouched), D4 44/89/95/64/127 CC12=2",
             on_d4_hc2 && eqd_out_ok && eqd_idle_untouched && eqd_no_stop70 && eqd_no_load44 &&
                 has_cc_val(w_eqd, 2, 8, 64) &&
-                has_cc_val(w_eqd, 4, 2, 95) &&
-                has_cc_val(w_eqd, 4, 3, 95) &&
-                has_cc_val(w_eqd, 4, 4, 127) &&
+                has_cc_val(w_eqd, 4, 2, 44) &&
+                has_cc_val(w_eqd, 4, 3, 89) &&
+                has_cc_val(w_eqd, 4, 4, 95) &&
                 has_cc_val(w_eqd, 4, 5, 64) &&
                 has_cc_val(w_eqd, 4, 7, 127) &&
                 has_cc_val(w_eqd, 4, 12, 2) &&
